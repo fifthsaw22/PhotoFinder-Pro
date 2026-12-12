@@ -25,7 +25,7 @@ def install(m,notify):
  if target.exists():raise RuntimeError('Эта версия уже существует в папке ~/Applications')
  with tempfile.TemporaryDirectory(prefix='photofinder-') as tmp:
   p=pathlib.Path(tmp)
-  for name in ('qt_app.py','engine.py','qt_updater.py'):
+  for name in ('qt_app.py','engine.py','qt_updater.py','remote_agent.py'):
    try:
     data=fetch(name,m['commit'])
    except urllib.error.HTTPError as ex:

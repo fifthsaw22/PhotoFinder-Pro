@@ -77,7 +77,7 @@ def run_loop(on_job, on_notice, shutdown, interval=40):
     """Call from daemon thread. on_job(issue, job) must perform a queued search or reject it.
     Keep job completion in a separate worker; poll must not close until confirmed done."""
     completed=set()
-    while not shutdown.wait(interval):
+    while not shutdown.is_set():
         token=keychain_token()
         if not token:continue
         try:
@@ -93,3 +93,4 @@ def run_loop(on_job, on_notice, shutdown, interval=40):
                     on_notice("Remote: "+type(ex).__name__+": "+str(ex))
         except (urllib.error.URLError, ValueError, TimeoutError) as ex:
             on_notice("Remote: "+str(ex))
+        shutdown.wait(interval)

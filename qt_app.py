@@ -10,22 +10,22 @@ import queue, subprocess
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.5.7'); self.resize(1150,780)
+  self.setWindowTitle('PhotoFinder Pro 0.5.8'); self.resize(1150,780)
   self.results=[]; self.running=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
-  side.addWidget(QLabel('PhotoFinder Pro 0.5.7'))
+  side.addWidget(QLabel('PhotoFinder Pro 0.5.8'))
   side.addWidget(QLabel('Источники'))
   self.sources=[]
-  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress')]:
-   c=QCheckBox(name); c.setChecked(True); side.addWidget(c); self.sources.append((fn,c))
+  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)')]:
+   c=QCheckBox(name); c.setChecked(fn!=e.archive); side.addWidget(c); self.sources.append((fn,c))
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',800,1920),('Мин. высота',450,1920)]:
    side.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); side.addWidget(s); self.fields.append(s)
   self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); side.addWidget(self.update_button)
   side.addStretch()
   main=QVBoxLayout(); layout.addLayout(main,4)
-  self.query=QPlainTextEdit(); self.query.setPlaceholderText('Введите поисковые запросы — каждый с новой строки'); self.query.setMaximumHeight(120); main.addWidget(self.query)
+  self.query=QPlainTextEdit(); self.query.setPlaceholderText('Имена, прозвища, города, годы — каждый запрос с новой строки'); self.query.setMaximumHeight(120); main.addWidget(self.query)
   bar=QHBoxLayout(); main.addLayout(bar)
   self.go=QPushButton('Начать поиск'); self.go.clicked.connect(self.search); bar.addWidget(self.go)
   stop=QPushButton('Остановить'); stop.clicked.connect(e.stop.set); bar.addWidget(stop)

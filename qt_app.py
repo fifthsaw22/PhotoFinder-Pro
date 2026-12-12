@@ -1,0 +1,76 @@
+import sys, threading, csv, io
+from pathlib import Path
+from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView)
+import engine as e
+
+class Window(QMainWindow):
+ def __init__(self):
+  super().__init__()
+  self.setWindowTitle('PhotoFinder Pro 0.5.0'); self.resize(1150,780)
+  self.results=[]; self.running=False
+  base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
+  side=QVBoxLayout(); layout.addLayout(side,1)
+  side.addWidget(QLabel('PhotoFinder Pro'))
+  side.addWidget(QLabel('Источники'))
+  self.sources=[]
+  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress')]:
+   c=QCheckBox(name); c.setChecked(True); side.addWidget(c); self.sources.append((fn,c))
+  self.fields=[]
+  for name,value,maximum in [('Количество',50,500),('Мин. ширина',800,1920),('Мин. высота',450,1920)]:
+   side.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); side.addWidget(s); self.fields.append(s)
+  side.addStretch()
+  main=QVBoxLayout(); layout.addLayout(main,4)
+  self.query=QPlainTextEdit(); self.query.setPlaceholderText('Введите поисковые запросы — каждый с новой строки'); self.query.setMaximumHeight(120); main.addWidget(self.query)
+  bar=QHBoxLayout(); main.addLayout(bar)
+  self.go=QPushButton('Начать поиск'); self.go.clicked.connect(self.search); bar.addWidget(self.go)
+  stop=QPushButton('Остановить'); stop.clicked.connect(e.stop.set); bar.addWidget(stop)
+  save=QPushButton('Скачать выбранные'); save.clicked.connect(lambda:self.save(False)); bar.addWidget(save)
+  allsave=QPushButton('Скачать все'); allsave.clicked.connect(lambda:self.save(True)); bar.addWidget(allsave)
+  self.progress=QProgressBar(); main.addWidget(self.progress)
+  self.status=QLabel('Готов к поиску'); main.addWidget(self.status)
+  self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(180,120)); self.gallery.setGridSize(QSize(205,165)); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1)
+  self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(95); main.addWidget(self.log)
+  menu=self.menuBar().addMenu('Правка')
+  for name,method,key in [('Копировать','copy',QKeySequence.StandardKey.Copy),('Вставить','paste',QKeySequence.StandardKey.Paste),('Вырезать','cut',QKeySequence.StandardKey.Cut),('Выделить всё','selectAll',QKeySequence.StandardKey.SelectAll),('Отменить','undo',QKeySequence.StandardKey.Undo)]:
+   act=QAction(name,self); act.setShortcut(QKeySequence(key)); act.triggered.connect(lambda checked=False,m=method:self.edit(m)); menu.addAction(act)
+  self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
+ def edit(self,method):
+  w=QApplication.focusWidget()
+  if w and hasattr(w,method):getattr(w,method)()
+ def search(self):
+  queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources if c.isChecked()]
+  if not queries or not sources: QMessageBox.warning(self,'Поиск','Введите запрос и выберите источники.');return
+  n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True
+  threading.Thread(target=e.worker,args=(queries,n,w,h,sources),daemon=True).start()
+ def poll(self):
+  while not e.Q.empty():
+   kind,val=e.Q.get()
+   if kind=='image':
+    im=val[0].copy(); im.thumbnail((180,120)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}')
+   elif kind=='done':
+    self.running=False; self.go.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}')
+   else:self.log.appendPlainText(str(val))
+ def save(self,all_items):
+  rows=self.results if all_items else [self.results[i.data(Qt.ItemDataRole.UserRole)] for i in self.gallery.selectedItems()]
+  if not rows:return
+  folder=QFileDialog.getExistingDirectory(self,'Папка для фотографий')
+  if not folder:return
+  try:
+   from datetime import datetime
+   dest=Path(folder)/datetime.now().strftime('PhotoFinder_%Y%m%d_%H%M%S_%f'); dest.mkdir()
+   with (dest/'sources.csv').open('w',encoding='utf-8-sig',newline='') as f:
+    writer=csv.writer(f); writer.writerow(['File','Title','Query','Source','Image URL','License'])
+    for i,(im,url,link,lic,title,s) in enumerate(rows,1):
+     name=f'{i:04d}.jpg'; im.save(dest/name,quality=94); writer.writerow([name,title,s,link,url,lic])
+   QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}')
+  except Exception as ex: QMessageBox.critical(self,'Ошибка',str(ex))
+ def closeEvent(self,event):
+  e.stop.set(); event.accept()
+
+def main():
+ app=QApplication(sys.argv); app.setApplicationName('PhotoFinder Pro'); app.setStyle('Fusion')
+ app.setStyleSheet('QWidget {background:#20232b;color:#e8eaf0;font-size:13px;} QPlainTextEdit,QListWidget,QSpinBox {background:#292e39;border:1px solid #444b59;border-radius:6px;padding:6px;} QPushButton {background:#405fba;border-radius:6px;padding:9px;} QPushButton:disabled {background:#454954;} QListWidget::item:selected {background:#405fba;}')
+ w=Window(); w.show(); sys.exit(app.exec())
+if __name__=='__main__':main()

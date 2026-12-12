@@ -10,11 +10,11 @@ import queue, subprocess
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.5.4'); self.resize(1150,780)
+  self.setWindowTitle('PhotoFinder Pro 0.5.5'); self.resize(1150,780)
   self.results=[]; self.running=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
-  side.addWidget(QLabel('PhotoFinder Pro 0.5.4'))
+  side.addWidget(QLabel('PhotoFinder Pro 0.5.5'))
   side.addWidget(QLabel('Источники'))
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress')]:
@@ -54,7 +54,7 @@ class Window(QMainWindow):
    kind,val=self.update_events.get()
    if kind=='status':self.status.setText(val);continue
    if kind=='check' and val:
-    if QMessageBox.question(self,'Обновление','Доступна версия '+val['version']+'. Собрать и установить отдельно?')==QMessageBox.StandardButton.Yes:
+    if QMessageBox.question(self,'Обновление','Доступна версия '+val['version']+'. Собрать и установить обновление?')==QMessageBox.StandardButton.Yes:
      def task(m=val):
       try:self.update_events.put(('ready',updater.install(m,lambda msg:self.update_events.put(('status',msg)))))
       except Exception as ex:self.update_events.put(('error',str(ex)))
@@ -63,7 +63,7 @@ class Window(QMainWindow):
    elif kind=='error':QMessageBox.warning(self,'Обновление',val+'\nСтарая версия сохранена.')
    elif kind=='ready':
     try:
-     subprocess.run(['/usr/bin/open','-n',val],check=True)
+     updater.activate(val)
     except Exception as ex:
      QMessageBox.warning(self,'Обновление','Не удалось открыть новую версию: '+str(ex))
     else:

@@ -1,4 +1,4 @@
-import sys, threading, csv, io
+import sys, threading, csv, io, zipfile, xml.etree.ElementTree as ET
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize, QUrl
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction, QDesktopServices
@@ -10,22 +10,29 @@ import queue, subprocess
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.5.8'); self.resize(1150,780)
+  self.setWindowTitle('PhotoFinder Pro 0.6.0'); self.resize(1150,780)
   self.results=[]; self.running=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
-  side.addWidget(QLabel('PhotoFinder Pro 0.5.8'))
+  side.addWidget(QLabel('PhotoFinder Pro 0.6.0'))
   side.addWidget(QLabel('Источники'))
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)')]:
    c=QCheckBox(name); c.setChecked(fn!=e.archive); side.addWidget(c); self.sources.append((fn,c))
   self.fields=[]
-  for name,value,maximum in [('Количество',50,500),('Мин. ширина',800,1920),('Мин. высота',450,1920)]:
+  for name,value,maximum in [('Количество',50,500),('Мин. ширина',600,1920),('Мин. высота',400,1920)]:
    side.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); side.addWidget(s); self.fields.append(s)
+  self.strict=QCheckBox('Строгий поиск по подписи'); side.addWidget(self.strict)
+  self.years=[]
+  for label,value in [('Год от',1980),('Год до',2009)]:
+   side.addWidget(QLabel(label)); spin=QSpinBox(); spin.setRange(1900,2026); spin.setValue(value); side.addWidget(spin); self.years.append(spin)
   self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); side.addWidget(self.update_button)
   side.addStretch()
   main=QVBoxLayout(); layout.addLayout(main,4)
   self.query=QPlainTextEdit(); self.query.setPlaceholderText('Имена, прозвища, города, годы — каждый запрос с новой строки'); self.query.setMaximumHeight(120); main.addWidget(self.query)
+  scriptbar=QHBoxLayout(); main.addLayout(scriptbar)
+  for label,fn in [('Загрузить сценарий',self.load_script),('Извлечь запросы из текста',self.extract_script),('Отчёт по пробелам',self.gaps)]:
+   btn=QPushButton(label); btn.clicked.connect(fn); scriptbar.addWidget(btn)
   bar=QHBoxLayout(); main.addLayout(bar)
   self.go=QPushButton('Начать поиск'); self.go.clicked.connect(self.search); bar.addWidget(self.go)
   stop=QPushButton('Остановить'); stop.clicked.connect(e.stop.set); bar.addWidget(stop)
@@ -73,17 +80,54 @@ class Window(QMainWindow):
  def edit(self,method):
   w=QApplication.focusWidget()
   if w and hasattr(w,method):getattr(w,method)()
+ def load_script(self):
+  if self.running:return
+  name,_=QFileDialog.getOpenFileName(self,'Сценарий','','Сценарии (*.txt *.docx)')
+  if not name:return
+  try:
+   if name.lower().endswith('.docx'):
+    with zipfile.ZipFile(name) as z:
+     root=ET.fromstring(z.read('word/document.xml'))
+    ns={'w':'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+    text='\n'.join(''.join(t.text or '' for t in p.findall('.//w:t',ns)) for p in root.findall('.//w:p',ns))
+   else:text=Path(name).read_text(encoding='utf-8-sig')
+   self.query.setPlainText(text)
+   self.extract_script()
+  except Exception as ex:QMessageBox.warning(self,'Сценарий',str(ex))
+ def extract_script(self):
+  if self.running:return
+  queries=e.script_queries(self.query.toPlainText())
+  if not queries:QMessageBox.information(self,'Сценарий','Не удалось выделить имена или даты. Введите запросы вручную.');return
+  self.query.setPlainText('\n'.join(queries))
+  self.status.setText(f'Извлечено запросов: {len(queries)}. Проверьте перед поиском.')
+ def gaps(self):
+  if self.running:return
+  queries=getattr(self,'last_queries',[])
+  if not queries:QMessageBox.information(self,'Отчёт','Сначала выполните поиск.');return
+  counts={q:0 for q in queries}
+  for row in self.results:counts[row[5]]=counts.get(row[5],0)+1
+  name,_=QFileDialog.getSaveFileName(self,'Сохранить отчёт','missing.txt','Text (*.txt)')
+  if not name:return
+  lines=['Непроверенные результаты поиска. Промпты — только реконструкции, не архив.','']
+  for q,n in counts.items():
+   lines.append(f'{q}: {n} фото')
+   if not n:lines.append('YouGen (проверьте сцену): Историческая реконструкция, '+ ' '.join(q.split()[:7]))
+  try:Path(name).write_text('\n'.join(lines),encoding='utf-8')
+  except Exception as ex:QMessageBox.warning(self,'Отчёт',str(ex))
  def search(self):
   queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources if c.isChecked()]
   if not queries or not sources: QMessageBox.warning(self,'Поиск','Введите запрос и выберите источники.');return
+  lo,hi=[x.value() for x in self.years]
+  if lo>hi:QMessageBox.warning(self,'Поиск','Проверьте диапазон лет.');return
+  self.last_queries=queries[:]
   n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True
-  threading.Thread(target=e.worker,args=(queries,n,w,h,sources),daemon=True).start()
+  threading.Thread(target=e.worker,args=(queries,n,w,h,sources,self.strict.isChecked(),lo,hi),daemon=True).start()
  def poll(self):
   self.update_poll()
   while not e.Q.empty():
    kind,val=e.Q.get()
    if kind=='image':
-    im=val[0].copy(); im.thumbnail((180,120)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}')
+    im=val[0].copy(); im.thumbnail((180,120)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])+'\nСовпадение подписи: '+str(e.relevance(val[5],val[4]))+'%'); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}')
    elif kind=='done':
     self.running=False; self.go.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}')
    else:self.log.appendPlainText(str(val))
@@ -107,6 +151,8 @@ class Window(QMainWindow):
    dest=Path(folder)/datetime.now().strftime('PhotoFinder_%Y%m%d_%H%M%S_%f'); dest.mkdir()
    with (dest/'sources.csv').open('w',encoding='utf-8-sig',newline='') as f:
     writer=csv.writer(f); writer.writerow(['File','Title','Query','Source','Image URL','License'])
+    order={q:i for i,q in enumerate(getattr(self,'last_queries',[]))}
+    rows=sorted(rows,key=lambda row:order.get(row[5],9999))
     for i,(im,url,link,lic,title,s) in enumerate(rows,1):
      name=f'{i:04d}.jpg'; im.save(dest/name,quality=94); writer.writerow([name,title,s,link,url,lic])
    QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}')

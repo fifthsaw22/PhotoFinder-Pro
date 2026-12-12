@@ -1,8 +1,8 @@
 import sys, threading, csv, io
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, QSize
-from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView)
+from PySide6.QtCore import Qt, QTimer, QSize, QUrl
+from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction, QDesktopServices
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea)
 import engine as e
 import qt_updater as updater
 import queue, subprocess
@@ -10,11 +10,11 @@ import queue, subprocess
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.5.6'); self.resize(1150,780)
+  self.setWindowTitle('PhotoFinder Pro 0.5.7'); self.resize(1150,780)
   self.results=[]; self.running=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
-  side.addWidget(QLabel('PhotoFinder Pro 0.5.6'))
+  side.addWidget(QLabel('PhotoFinder Pro 0.5.7'))
   side.addWidget(QLabel('Источники'))
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress')]:
@@ -33,7 +33,7 @@ class Window(QMainWindow):
   allsave=QPushButton('Скачать все'); allsave.clicked.connect(lambda:self.save(True)); bar.addWidget(allsave)
   self.progress=QProgressBar(); main.addWidget(self.progress)
   self.status=QLabel('Готов к поиску'); main.addWidget(self.status)
-  self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(180,120)); self.gallery.setGridSize(QSize(205,165)); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1)
+  self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(180,120)); self.gallery.setGridSize(QSize(205,165)); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview)
   self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(95); main.addWidget(self.log)
   menu=self.menuBar().addMenu('Правка')
   for name,method,key in [('Копировать','copy',QKeySequence.StandardKey.Copy),('Вставить','paste',QKeySequence.StandardKey.Paste),('Вырезать','cut',QKeySequence.StandardKey.Cut),('Выделить всё','selectAll',QKeySequence.StandardKey.SelectAll),('Отменить','undo',QKeySequence.StandardKey.Undo)]:
@@ -87,6 +87,16 @@ class Window(QMainWindow):
    elif kind=='done':
     self.running=False; self.go.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}')
    else:self.log.appendPlainText(str(val))
+ def preview(self,item):
+  im,url,link,lic,title,query=self.results[item.data(Qt.ItemDataRole.UserRole)]
+  dialog=QDialog(self); dialog.setWindowTitle('Просмотр фотографии'); dialog.resize(950,700)
+  layout=QVBoxLayout(dialog); label=QLabel(str(title)); label.setWordWrap(True); layout.addWidget(label)
+  area=QScrollArea(); area.setWidgetResizable(True); photo=QLabel(); photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+  buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue())
+  photo.setPixmap(pix.scaled(900,540,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)); area.setWidget(photo); layout.addWidget(area,1)
+  info=QLabel('Лицензия: '+str(lic)+' | '+str(im.width)+' × '+str(im.height)); info.setWordWrap(True); layout.addWidget(info)
+  button=QPushButton('Открыть источник'); address=str(link or url); button.setEnabled(QUrl(address).scheme() in ('http','https')); button.clicked.connect(lambda:QDesktopServices.openUrl(QUrl(address))); layout.addWidget(button)
+  dialog.exec()
  def save(self,all_items):
   rows=self.results if all_items else [self.results[i.data(Qt.ItemDataRole.UserRole)] for i in self.gallery.selectedItems()]
   if not rows:return

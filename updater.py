@@ -1,6 +1,6 @@
-import json, hashlib, urllib.request, re, os, sys, shutil, tempfile, pathlib, ssl
+import time, json, hashlib, urllib.request, re, os, sys, shutil, tempfile, pathlib, ssl
 BASE='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/'
-VERSION='0.4.1'
+VERSION='0.4.2'
 def read(url):
  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'PhotoFinder-Updater/0.4'}),timeout=20) as r:
   data=r.read(8_000_001)
@@ -10,7 +10,7 @@ def version(v):
  if not re.fullmatch(r'\d+\.\d+\.\d+',v): raise ValueError('Некорректная версия')
  return tuple(map(int,v.split('.')))
 def check():
- m=json.loads(read(BASE+'main/updates.json'))
+ m=json.loads(read(BASE+'main/updates.json?t='+str(time.time_ns())))
  return m if version(m['version'])>version(VERSION) else None
 def install(m):
  ref=m['commit']; files=m['files']

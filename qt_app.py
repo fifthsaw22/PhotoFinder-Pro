@@ -2,7 +2,7 @@ import sys, threading, csv, io, zipfile, xml.etree.ElementTree as ET
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize, QUrl
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction, QDesktopServices
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox,QInputDialog,QToolButton,QMenu)
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox,QInputDialog,QToolButton,QMenu,QSizePolicy)
 import engine as e
 import qt_updater as updater
 import queue, subprocess
@@ -11,7 +11,7 @@ import remote_agent as remote
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.8.1'); self.resize(1280,850); self.setMinimumSize(900,600)
+  self.setWindowTitle('PhotoFinder Pro 0.8.2'); self.resize(1280,850); self.setMinimumSize(900,600)
   self.results=[]; self.running=False
   self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
@@ -24,7 +24,7 @@ class Window(QMainWindow):
    c=QCheckBox(name); c.setChecked(True); c.hide(); self.sources.append((fn,c))
   settings=QWidget(); settings_layout=QVBoxLayout(settings); settings_layout.setContentsMargins(0,0,0,0); settings_layout.setSpacing(7)
   self.settings_dialog=QDialog(self); self.settings_dialog.setWindowTitle('Настройки PhotoFinder'); self.settings_dialog.resize(420,480); settings_box=QVBoxLayout(self.settings_dialog); settings_box.addWidget(settings)
-  settings_toggle=QPushButton('⚙  Настройки'); settings_toggle.clicked.connect(self.settings_dialog.show); side.addWidget(settings_toggle)
+  settings_toggle=QPushButton('⚙  Настройки'); settings_toggle.clicked.connect(self.settings_dialog.show); 
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',600,1920),('Мин. высота',400,1920)]:
    settings_layout.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); settings_layout.addWidget(s); self.fields.append(s)
@@ -32,16 +32,17 @@ class Window(QMainWindow):
   self.years=[]
   for label,value in [('Год от',1980),('Год до',2009)]:
    settings_layout.addWidget(QLabel(label)); spin=QSpinBox(); spin.setRange(1900,2026); spin.setValue(value); settings_layout.addWidget(spin); self.years.append(spin)
-  self.remote_status=QLabel('● Удалённый доступ выключен'); self.remote_status.setWordWrap(True); side.addWidget(self.remote_status)
-  remote_btn=QPushButton('Включить удалённый доступ'); remote_btn.clicked.connect(self.enable_remote); side.addWidget(remote_btn)
-  self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); side.addWidget(self.update_button)
-  for label,fn in [('Открыть проект',self.open_project),('Сохранить проект',self.save_project),('Удалённые фотографии',self.open_remote_folder)]:
+  self.remote_status=QLabel('● Удалённый доступ выключен'); self.remote_status.setWordWrap(True); 
+  self.remote_btn=QPushButton('Включить удалённый доступ'); self.remote_btn.clicked.connect(self.toggle_remote); settings_box.addWidget(self.remote_btn)
+  self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); settings_box.addWidget(self.update_button)
+  for label,fn in [('Открыть проект',self.open_project),('Удалённые фотографии',self.open_remote_folder)]:
    btn=QPushButton(label); btn.clicked.connect(fn); side.addWidget(btn)
-  new_search=QPushButton('＋  Новый поиск'); new_search.clicked.connect(self.clear_search); side.insertWidget(2,new_search)
+  new_search=QPushButton('＋  Новый поиск'); new_search.clicked.connect(self.clear_search); side.addWidget(new_search)
   side.addSpacing(10); side.addWidget(QLabel('История поиска'))
   self.history_list=QListWidget(); self.history_list.setObjectName('history'); self.history_list.setMaximumHeight(210); side.addWidget(self.history_list)
   self.history_list.itemClicked.connect(lambda item:self.query.setPlainText(item.data(Qt.ItemDataRole.UserRole)) if not self.running else None)
   side.addStretch()
+  footer=QHBoxLayout(); side.addLayout(footer); settings_toggle.setText('⚙'); settings_toggle.setToolTip('Настройки и обновления'); settings_toggle.setFixedSize(34,34); footer.addWidget(settings_toggle); self.remote_status.setText('● Offline'); footer.addWidget(self.remote_status,1)
   workspace=QWidget(); layout.addWidget(workspace,1); main=QVBoxLayout(workspace); main.setContentsMargins(26,18,26,18); main.setSpacing(10)
   header=QHBoxLayout(); main.addLayout(header)
   toggle=QPushButton('☰'); toggle.setToolTip('Показать или скрыть боковую панель'); toggle.clicked.connect(lambda:sidebar.setVisible(not sidebar.isVisible())); header.addWidget(toggle); header.addWidget(QLabel('PhotoFinder Pro')); header.addStretch()
@@ -66,7 +67,7 @@ class Window(QMainWindow):
   self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(240,160)); self.gallery.setGridSize(QSize(260,205)); self.gallery.setSpacing(6); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview)
   self.welcome=QLabel('Какие фотографии найдём сегодня?'); self.welcome.setAlignment(Qt.AlignmentFlag.AlignCenter); self.welcome.setStyleSheet('font-size:25px;font-weight:600;color:#dedede'); main.insertWidget(main.indexOf(self.gallery),self.welcome,1)
   self.gallery.hide()
-  composer=QWidget(); composer.setObjectName('composer'); compose=QVBoxLayout(composer); compose.setContentsMargins(12,10,12,10); compose.addWidget(self.query); compose.addWidget(tools_panel); bar.removeWidget(self.go); bar.removeWidget(self.clear_button); self.clear_button.hide(); bar.insertWidget(0,tools_toggle); bar.addStretch(); bar.addWidget(self.go); compose.addLayout(bar); composer.setMaximumWidth(820); main.addWidget(composer,0,Qt.AlignmentFlag.AlignHCenter)
+  composer=QWidget(); composer.setObjectName('composer'); compose=QVBoxLayout(composer); compose.setContentsMargins(12,10,12,10); compose.addWidget(self.query); compose.addWidget(tools_panel); bar.removeWidget(self.go); bar.removeWidget(self.clear_button); self.clear_button.hide(); bar.insertWidget(0,tools_toggle); bar.addStretch(); bar.addWidget(self.go); compose.addLayout(bar); composer.setMaximumWidth(820); composer.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Preferred); composer_row=QHBoxLayout(); composer_row.addStretch(1); composer_row.addWidget(composer,8); composer_row.addStretch(1); main.addLayout(composer_row)
   self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(95); main.addWidget(self.log); self.log.hide()
   view=self.menuBar().addMenu('Вид'); logs=QAction('Журнал поиска',self); logs.setCheckable(True); logs.toggled.connect(self.log.setVisible); view.addAction(logs)
   menu=self.menuBar().addMenu('Правка')
@@ -78,6 +79,7 @@ class Window(QMainWindow):
    act=QAction(label,self); act.triggered.connect(fn); projects.addAction(act)
   remote_menu=self.menuBar().addMenu('Удалённое управление')
   remote_action=QAction('Подключить GitHub Remote',self); remote_action.triggered.connect(self.enable_remote); remote_menu.addAction(remote_action)
+  off=QAction('Выключить удалённый доступ',self); off.triggered.connect(self.disable_remote); remote_menu.addAction(off)
   self.awake_process=None
   self.awake_toggle=QCheckBox('Не усыплять Mac'); settings_box.addWidget(self.awake_toggle)
   self.awake_toggle.toggled.connect(self.sync_awake)
@@ -164,6 +166,13 @@ class Window(QMainWindow):
     self.awake_process=subprocess.Popen(['/usr/bin/caffeinate','-i','-w',str(os.getpid())])
   elif self.awake_process is not None:
    self.awake_process.terminate(); self.awake_process=None
+ def toggle_remote(self):
+  if getattr(self,'remote_enabled',False):self.disable_remote()
+  else:self.enable_remote()
+ def disable_remote(self):
+  self.remote_enabled=False; self.remote_shutdown.set(); self.remote_pending=False
+  self.remote_auto.setChecked(False); self.sync_awake()
+  self.remote_status.setText('● Offline'); self.remote_status.setStyleSheet(''); self.remote_btn.setText('Включить удалённый доступ')
  def enable_remote(self):
   token=remote.keychain_token()
   if not token:
@@ -174,21 +183,23 @@ class Window(QMainWindow):
    return
   self.remote_enabled=True
   self.sync_awake()
-  self.remote_shutdown.clear()
+  self.remote_shutdown=threading.Event()
+  shutdown=self.remote_shutdown
   def on_job(issue,job):
-   if self.remote_job is not None or self.running or self.remote_pending:return False
+   if shutdown.is_set() or not self.remote_enabled or self.remote_job is not None or self.running or self.remote_pending:return False
    self.remote_pending=True
-   self.remote_events.put(('start',issue,job))
+   self.remote_events.put(('start',issue,job,shutdown))
    return True
   threading.Thread(target=remote.run_loop,args=(on_job,lambda m:self.remote_events.put(('notice',m)),self.remote_shutdown),daemon=True).start()
-  self.remote_status.setText('● Удалённый доступ включён'); self.remote_status.setStyleSheet('color:#55c99a')
+  self.remote_btn.setText('Выключить удалённый доступ'); self.remote_status.setText('● Online'); self.remote_status.setStyleSheet('color:#55c99a')
   self.status.setText('Удалённое управление включено')
  def remote_poll(self):
   while not self.remote_events.empty():
    item=self.remote_events.get()
    if item[0]=='notice':self.log.appendPlainText(item[1]);continue
    if item[0]=='start':
-    _,issue,job=item
+    _,issue,job,shutdown=item
+    if shutdown.is_set() or not getattr(self,'remote_enabled',False):continue
     if self.running or self.remote_job is not None:
      self.remote_pending=False;continue
     self.remote_pending=False

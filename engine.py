@@ -90,7 +90,7 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
    for source in sources:
     if source in blocked:continue
     if len(seen)>=quota:break
-    source_quota=min(quota,len(seen)+max(1,(quota-len(seen)+len(sources)-1)//len(sources)))
+    source_quota=min(quota,len(seen)+max(1,(quota-len(seen)+len(sources)-sources.index(source)-1)//(len(sources)-sources.index(source))))
     try:
      Q.put(('log',f'{source.__name__}: {s}'))
      for url,link,license,title in source(s):
@@ -151,6 +151,7 @@ def page_images(url):
  parser=Parser(); parser.feed(get(url).decode('utf-8',errors='replace'))
  visited=set()
  for src,alt in parser.images:
+  if not src:continue
   src=p.urljoin(url,src)
   if p.urlsplit(src).scheme not in ('http','https') or src in visited:continue
   visited.add(src)
@@ -183,3 +184,19 @@ def import_pages(urls,limit,w,h):
 # Rank metadata matches; a score is not a verified identity or date.
 def rank_result(row):
  return (relevance(row[5],row[4]), min(row[0].width*row[0].height,2000000))
+
+def news(s):
+ from html.parser import HTMLParser
+ import xml.etree.ElementTree as ET
+ q=contextual(s)+' (site:kommersant.ru OR site:aif.ru OR site:lenta.ru OR site:ria.ru)'
+ root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss'})))
+ for item in root.findall('.//item')[:12]:
+  link=item.findtext('link','')
+  title=item.findtext('title','')
+  if relevance(s,title)<35:continue
+  if p.urlsplit(link).hostname not in ('kommersant.ru','www.kommersant.ru','aif.ru','www.aif.ru','lenta.ru','ria.ru','www.ria.ru'):continue
+  try:
+   for src,page,lic,caption in page_images(link):
+    yield src,page,lic,caption
+  except (RateLimit,InterruptedError):raise
+  except Exception as ex:Q.put(('log',str(ex)))

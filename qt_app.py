@@ -13,7 +13,7 @@ class Window(QMainWindow):
   super().__init__()
   self.setWindowTitle('PhotoFinder Pro 0.8.0'); self.resize(1280,850)
   self.results=[]; self.running=False
-  self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None
+  self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
   brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:23px;font-weight:700;color:#eaf0ff'); side.addWidget(brand)
@@ -119,7 +119,8 @@ class Window(QMainWindow):
   self.remote_enabled=True
   self.remote_shutdown.clear()
   def on_job(issue,job):
-   if self.remote_job is not None or self.running:return False
+   if self.remote_job is not None or self.running or self.remote_pending:return False
+   self.remote_pending=True
    self.remote_events.put(('start',issue,job))
    return True
   threading.Thread(target=remote.run_loop,args=(on_job,lambda m:self.remote_events.put(('notice',m)),self.remote_shutdown),daemon=True).start()
@@ -130,7 +131,9 @@ class Window(QMainWindow):
    if item[0]=='notice':self.log.appendPlainText(item[1]);continue
    if item[0]=='start':
     _,issue,job=item
-    if self.running or self.remote_job is not None:continue
+    if self.running or self.remote_job is not None:
+     self.remote_pending=False;continue
+    self.remote_pending=False
     self.remote_job=(issue['number'],job)
     self.query.setPlainText('\\n'.join(job['queries']))
     self.fields[0].setValue(job['limit']); self.fields[1].setValue(job['min_width']); self.fields[2].setValue(job['min_height'])

@@ -1,9 +1,9 @@
 {
-  "version": "0.4.1",
-  "notes": "Тест автоматического обновления. Поисковый механизм без изменений.",
-  "commit": "f089222a0920d71529cd1d2aa4e943b06fe5ed1b",
+  "version": "0.4.2",
+  "notes": "Улучшенный интерфейс и сочетания клавиш macOS.",
+  "commit": "074f294ef43286239233b2174b1e818045574d36",
   "files": {
-    "app.py": "c5130404526813e64d9da22e9bbcc78923e1a0fc4eb0fe5728affc196bdcda03",
-    "updater.py": "3621a8d7feaba6c0d1e807d5344295827993d4c21ebf8eedd0877e8e2e6d9b6c"
+    "app.py": "f6e1ef97c35a793c2b17f09314083d44bcf793e9a3c1b26cdc3a4f0eba4a6bb1",
+    "updater.py": "198a6d0d2f2dd257bad04e0bd1bb4ae01da484bbe6fde40ee42b15e14c655263"
   }
 }

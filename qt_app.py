@@ -12,7 +12,8 @@ class Window(QMainWindow):
  def __init__(self):
   super().__init__()
   self.setWindowTitle('PhotoFinder Pro 0.8.3'); self.resize(1280,850); self.setMinimumSize(900,600)
-  self.results=[]; self.running=False
+  self.results=[]; self.running=False; self.chat_id=None; self.chat_name=None
+  self.chat_dir=Path.home()/'Library/Application Support/PhotoFinder Pro/chats'; self.chat_dir.mkdir(parents=True,exist_ok=True)
   self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
   sidebar=QWidget(); sidebar.setObjectName('sidebar'); sidebar.setFixedWidth(250); layout.addWidget(sidebar); side=QVBoxLayout(sidebar); side.setContentsMargins(14,18,14,18); side.setSpacing(7)
@@ -37,11 +38,11 @@ class Window(QMainWindow):
   self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); settings_box.addWidget(self.update_button)
   for label,fn in [('Открыть проект',self.open_project),('Удалённые фотографии',self.open_remote_folder)]:
    btn=QPushButton(label); btn.clicked.connect(fn); side.addWidget(btn)
-  new_search=QPushButton('＋  Новый поиск'); new_search.clicked.connect(self.clear_search); side.insertWidget(2,new_search)
-  side.addSpacing(10); side.addWidget(QLabel('История поиска'))
-  self.history_list=QListWidget(); self.history_list.setObjectName('history'); self.history_list.setMaximumHeight(210); side.addWidget(self.history_list)
-  self.history_list.itemClicked.connect(lambda item:self.query.setPlainText(item.data(Qt.ItemDataRole.UserRole)) if not self.running else None)
-  side.addStretch()
+  new_search=QPushButton('＋  Новый чат'); new_search.clicked.connect(self.clear_search); side.insertWidget(2,new_search)
+  side.addSpacing(10); side.addWidget(QLabel('Чаты'))
+  self.history_list=QListWidget(); self.history_list.setObjectName('history'); side.addWidget(self.history_list,1)
+  self.history_list.itemClicked.connect(self.open_chat)
+  self.history_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu); self.history_list.customContextMenuRequested.connect(self.chat_menu)
   footer=QHBoxLayout(); side.addLayout(footer); settings_toggle.setText('⚙'); settings_toggle.setToolTip('Настройки и обновления'); settings_toggle.setFixedSize(34,34); footer.addWidget(settings_toggle); self.remote_status.setText('● Offline'); footer.addWidget(self.remote_status,1)
   workspace=QWidget(); layout.addWidget(workspace,1); main=QVBoxLayout(workspace); main.setContentsMargins(26,18,26,18); main.setSpacing(10)
   header=QHBoxLayout(); main.addLayout(header)
@@ -98,12 +99,68 @@ class Window(QMainWindow):
  def refresh_history(self):
   import json
   self.history_list.clear()
+  for path in sorted(self.chat_dir.glob('*.pfp'),key=lambda p:p.stat().st_mtime,reverse=True):
+   try:
+    with zipfile.ZipFile(path) as z:data=json.loads(z.read('project.json'))
+    item=QListWidgetItem(data.get('name','Чат')+' · '+str(len(data['rows']))+' фото')
+    item.setData(Qt.ItemDataRole.UserRole,path.stem); self.history_list.addItem(item)
+    if path.stem==self.chat_id:self.history_list.setCurrentItem(item)
+   except Exception as ex:self.log.appendPlainText(str(ex))
+ def persist_chat(self):
+  import json,os,tempfile,uuid
+  query=self.query.toPlainText()
+  if not self.chat_id and not (query.strip() or self.results):return True
+  if not self.chat_id:self.chat_id=uuid.uuid4().hex; self.chat_name=(query.strip().splitlines() or ['Новый чат'])[0][:80]
+  tmp=None
   try:
-   path=Path.home()/'Library/Application Support/PhotoFinder Pro/history.json'
-   for queries in json.loads(path.read_text(encoding='utf-8'))[:15]:
-    if not isinstance(queries,list) or not queries:continue
-    item=QListWidgetItem(str(queries[0])[:36]); item.setData(Qt.ItemDataRole.UserRole,'\n'.join(queries)); self.history_list.addItem(item)
-  except (OSError,ValueError,TypeError):pass
+   fd,tmp=tempfile.mkstemp(dir=self.chat_dir); os.close(fd)
+   with zipfile.ZipFile(tmp,'w',compression=zipfile.ZIP_STORED) as z:
+    rows=[]
+    for i,(im,url,link,lic,title,q) in enumerate(self.results):
+     buf=io.BytesIO(); im.save(buf,format='PNG'); z.writestr(f'images/{i}.png',buf.getvalue()); rows.append([url,link,lic,title,q])
+    z.writestr('project.json',json.dumps({'version':1,'name':self.chat_name,'query':query,'queries':getattr(self,'last_queries',[]),'rows':rows},ensure_ascii=False))
+   os.replace(tmp,self.chat_dir/(self.chat_id+'.pfp')); tmp=None
+   self.refresh_history(); return True
+  except Exception as ex:
+   QMessageBox.warning(self,'Сохранение чата',str(ex)); return False
+  finally:
+   if tmp and os.path.exists(tmp):os.unlink(tmp)
+ def open_chat(self,item):
+  if self.running or not self.go.isEnabled():return
+  ident=item.data(Qt.ItemDataRole.UserRole)
+  if ident==self.chat_id:return
+  if not self.persist_chat():return
+  import json
+  from PIL import Image
+  try:
+   with zipfile.ZipFile(self.chat_dir/(ident+'.pfp')) as z:
+    data=json.loads(z.read('project.json'))
+    rows=[(Image.open(io.BytesIO(z.read(f'images/{i}.png'))).convert('RGB'),*row) for i,row in enumerate(data['rows'])]
+   self.chat_id=ident; self.chat_name=data['name']; self.results.clear(); self.gallery.clear(); e.seen.clear()
+   self.query.setPlainText(data['query']); self.last_queries=data['queries']
+   for row in rows:
+    px=list(row[0].resize((9,8)).convert('L').getdata()); e.seen.add(sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8)))
+    e.Q.put(('image',row))
+   self.running=True; self.go.setEnabled(False); e.Q.put(('done',None))
+  except Exception as ex:QMessageBox.warning(self,'Чат',str(ex))
+ def chat_menu(self,pos):
+  if self.running or not self.go.isEnabled():return
+  item=self.history_list.itemAt(pos)
+  if not item:return
+  ident=item.data(Qt.ItemDataRole.UserRole)
+  menu=QMenu(self); rename=menu.addAction('Переименовать'); delete=menu.addAction('Удалить'); action=menu.exec(self.history_list.mapToGlobal(pos))
+  if action==rename:
+   if ident!=self.chat_id:
+    self.open_chat(item); return
+   name,ok=QInputDialog.getText(self,'Чат','Название:',text=self.chat_name or '')
+   if ok and name.strip():self.chat_name=name.strip()[:80]; self.persist_chat()
+  elif action==delete and QMessageBox.question(self,'Удалить чат','Удалить чат и его локальную галерею? Экспортированные файлы останутся.')==QMessageBox.StandardButton.Yes:
+   try:
+    (self.chat_dir/(ident+'.pfp')).unlink()
+    if ident==self.chat_id:
+     self.chat_id=None; self.chat_name=None; self.results.clear(); self.gallery.clear(); self.query.clear(); self.last_queries=[]; e.seen.clear()
+    self.refresh_history()
+   except OSError as ex:QMessageBox.warning(self,'Чат',str(ex))
  def gallery_mode(self,mode):
   self.gallery.setViewMode(mode); self.gallery.setGridSize(QSize(260,205) if mode==QListWidget.ViewMode.IconMode else QSize()); self.gallery.setIconSize(QSize(240,160) if mode==QListWidget.ViewMode.IconMode else QSize(100,70))
  def open_remote_folder(self):
@@ -133,7 +190,7 @@ class Window(QMainWindow):
   from PIL import Image
   name,_=QFileDialog.getOpenFileName(self,'Открыть проект','','PhotoFinder (*.pfp)')
   if not name:return
-  if self.results and QMessageBox.question(self,'Проект','Заменить текущую галерею?')!=QMessageBox.StandardButton.Yes:return
+  if not self.persist_chat():return
   try:
    with zipfile.ZipFile(name) as z:
     if z.getinfo('project.json').file_size>5000000:raise ValueError('Слишком большой проект')
@@ -145,11 +202,11 @@ class Window(QMainWindow):
      im=Image.open(io.BytesIO(z.read(key)))
      if im.width*im.height>16000000:raise ValueError('Слишком большое изображение')
      rows.append((im.convert('RGB'),*row))
-   self.results.clear(); self.gallery.clear(); e.seen.clear(); self.query.setPlainText(data['query']); self.last_queries=data['queries']
+   self.chat_id=None; self.chat_name=None; self.results.clear(); self.gallery.clear(); e.seen.clear(); self.query.setPlainText(data['query']); self.last_queries=data['queries']
    for row in rows:
     px=list(row[0].resize((9,8)).convert('L').getdata()); e.seen.add(sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8)))
     e.Q.put(('image',row))
-   e.Q.put(('done',None)); self.progress.setRange(0,max(1,len(rows)))
+   self.running=True; self.go.setEnabled(False); e.Q.put(('done',None)); self.progress.setRange(0,max(1,len(rows)))
   except Exception as ex:QMessageBox.warning(self,'Проект',str(ex))
  def history(self):
   if self.running:return
@@ -204,6 +261,8 @@ class Window(QMainWindow):
      self.remote_pending=False;continue
     self.remote_pending=False
     self.remote_job=(issue['number'],job)
+    if not self.persist_chat():self.remote_job=None;continue
+    self.chat_id=None; self.chat_name=None; self.results.clear(); self.gallery.clear(); self.last_queries=[]; e.seen.clear()
     self.query.setPlainText('\n'.join(job['queries']))
     self.fields[0].setValue(job['limit']); self.fields[1].setValue(job['min_width']); self.fields[2].setValue(job['min_height'])
     self.strict.setChecked(job['strict']); self.years[0].setValue(job['year_from']); self.years[1].setValue(job['year_to'])
@@ -322,13 +381,17 @@ class Window(QMainWindow):
   dialog.exec()
  def clear_search(self):
   if self.running:return
-  if self.results and QMessageBox.question(self,'Очистить поиск','Удалить запросы и результаты из окна? Скачанные файлы сохранятся.')!=QMessageBox.StandardButton.Yes:return
+  if not self.go.isEnabled() or not self.persist_chat():return
+  self.chat_id=None; self.chat_name=None
   self.query.clear(); self.gallery.clear(); self.results.clear(); self.log.clear(); self.last_queries=[]; e.seen.clear(); self.progress.setValue(0); self.status.setText('Готов к поиску'); self.query.setFocus()
  def search(self):
   queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources]
   if not queries or not sources: QMessageBox.warning(self,'Поиск','Введите поисковый запрос.');return
   lo,hi=[x.value() for x in self.years]
   if lo>hi:QMessageBox.warning(self,'Поиск','Проверьте диапазон лет.');return
+  if self.running or not self.go.isEnabled():return
+  if self.results and not self.persist_chat():return
+  if self.results:self.chat_id=None; self.chat_name=None
   self.last_queries=queries[:]
   try:
    import json
@@ -354,7 +417,7 @@ class Window(QMainWindow):
    elif kind=='done':
     items=[self.gallery.takeItem(0) for _ in range(self.gallery.count())]; items.sort(key=lambda i:e.rank_result(self.results[i.data(Qt.ItemDataRole.UserRole)]),reverse=True)
     for item in items:self.gallery.addItem(item)
-    self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.import_button.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}'); self.remote_complete()
+    self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.import_button.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}'); self.persist_chat(); self.remote_complete()
    else:self.log.appendPlainText(str(val))
  def preview(self,item):
   im,url,link,lic,title,query=self.results[item.data(Qt.ItemDataRole.UserRole)]
@@ -384,6 +447,7 @@ class Window(QMainWindow):
    QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}')
   except Exception as ex: QMessageBox.critical(self,'Ошибка',str(ex))
  def closeEvent(self,event):
+  if not self.persist_chat():event.ignore();return
   self.remote_shutdown.set(); e.stop.set()
   if self.awake_process is not None:self.awake_process.terminate()
   event.accept()

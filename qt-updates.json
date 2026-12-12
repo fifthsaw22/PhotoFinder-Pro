@@ -1,4 +1,9 @@
 {
-  "version": "0.6.0",
-  "commit": "ece84eacd79b9c4020c22f2cc46d48ef9fb59620"
+  "version": "0.7.0",
+  "commit": "ca4954640c13292c2474df69a3c24072bda7f5c0",
+  "sha256": {
+    "engine.py": "64a6603b9bdc12d45731e1e80db09f27f4ec93ec84baf9efdabb0d71df93ae8d",
+    "qt_app.py": "a75ca7a06bd0cf64b8239fa693a491d942f23f983b871c5e0daf4e5a6f239705",
+    "qt_updater.py": "11960a3e1d4d310357bf14c1cf5c0d1f004d42d369624bce7162595ada385059"
+  }
 }

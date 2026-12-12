@@ -49,7 +49,53 @@ class Window(QMainWindow):
   for name,method,key in [('Копировать','copy',QKeySequence.StandardKey.Copy),('Вставить','paste',QKeySequence.StandardKey.Paste),('Вырезать','cut',QKeySequence.StandardKey.Cut),('Выделить всё','selectAll',QKeySequence.StandardKey.SelectAll),('Отменить','undo',QKeySequence.StandardKey.Undo)]:
    act=QAction(name,self); act.setShortcut(QKeySequence(key)); act.triggered.connect(lambda checked=False,m=method:self.edit(m)); menu.addAction(act)
   history_action=QAction('История запросов',self); history_action.triggered.connect(self.history); view.addAction(history_action)
+  projects=self.menuBar().addMenu('Проект')
+  for label,fn in [('Сохранить проект',self.save_project),('Открыть проект',self.open_project)]:
+   act=QAction(label,self); act.triggered.connect(fn); projects.addAction(act)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
+ def save_project(self):
+  if self.running:return
+  import json, os, tempfile
+  name,_=QFileDialog.getSaveFileName(self,'Сохранить проект','project.pfp','PhotoFinder (*.pfp)')
+  if not name:return
+  if not name.endswith('.pfp'):name+='.pfp'
+  tmp=None
+  try:
+   fd,tmp=tempfile.mkstemp(dir=str(Path(name).parent)); os.close(fd)
+   with zipfile.ZipFile(tmp,'w',compression=zipfile.ZIP_DEFLATED) as z:
+    rows=[]
+    for i,(im,url,link,lic,title,q) in enumerate(self.results):
+     buf=io.BytesIO(); im.save(buf,format='PNG'); z.writestr(f'images/{i}.png',buf.getvalue()); rows.append([url,link,lic,title,q])
+    z.writestr('project.json',json.dumps({'version':1,'query':self.query.toPlainText(),'queries':getattr(self,'last_queries',[]),'rows':rows},ensure_ascii=False))
+   os.replace(tmp,name); tmp=None
+   self.status.setText('Проект сохранён')
+  except Exception as ex:QMessageBox.warning(self,'Проект',str(ex))
+  finally:
+   if tmp and os.path.exists(tmp):os.unlink(tmp)
+ def open_project(self):
+  if self.running or not self.go.isEnabled():return
+  import json
+  from PIL import Image
+  name,_=QFileDialog.getOpenFileName(self,'Открыть проект','','PhotoFinder (*.pfp)')
+  if not name:return
+  if self.results and QMessageBox.question(self,'Проект','Заменить текущую галерею?')!=QMessageBox.StandardButton.Yes:return
+  try:
+   with zipfile.ZipFile(name) as z:
+    if z.getinfo('project.json').file_size>5000000:raise ValueError('Слишком большой проект')
+    data=json.loads(z.read('project.json')); rows=[]
+    if data['version']!=1 or len(data['rows'])>1000:raise ValueError('Неподдерживаемый проект')
+    for i,row in enumerate(data['rows']):
+     key=f'images/{i}.png'
+     if z.getinfo(key).file_size>40000000:raise ValueError('Слишком большое изображение')
+     im=Image.open(io.BytesIO(z.read(key)))
+     if im.width*im.height>16000000:raise ValueError('Слишком большое изображение')
+     rows.append((im.convert('RGB'),*row))
+   self.results.clear(); self.gallery.clear(); e.seen.clear(); self.query.setPlainText(data['query']); self.last_queries=data['queries']
+   for row in rows:
+    px=list(row[0].resize((9,8)).convert('L').getdata()); e.seen.add(sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8)))
+    e.Q.put(('image',row))
+   e.Q.put(('done',None)); self.progress.setRange(0,max(1,len(rows)))
+  except Exception as ex:QMessageBox.warning(self,'Проект',str(ex))
  def history(self):
   if self.running:return
   import json

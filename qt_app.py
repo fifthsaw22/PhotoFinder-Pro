@@ -2,7 +2,7 @@ import sys, threading, csv, io, zipfile, xml.etree.ElementTree as ET
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize, QUrl
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction, QDesktopServices
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox,QInputDialog)
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox,QInputDialog,QToolButton,QMenu)
 import engine as e
 import qt_updater as updater
 import queue, subprocess
@@ -14,10 +14,10 @@ class Window(QMainWindow):
   self.setWindowTitle('PhotoFinder Pro 0.8.0'); self.resize(1280,850); self.setMinimumSize(900,600)
   self.results=[]; self.running=False
   self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
-  base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base); layout.setContentsMargins(18,18,18,18); layout.setSpacing(18)
-  side=QVBoxLayout(); side.setSpacing(10); layout.addLayout(side,1)
+  base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
+  sidebar=QWidget(); sidebar.setObjectName('sidebar'); sidebar.setFixedWidth(235); layout.addWidget(sidebar); side=QVBoxLayout(sidebar); side.setContentsMargins(14,18,14,18); side.setSpacing(7)
   brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:23px;font-weight:700;color:#eaf0ff'); side.addWidget(brand)
-  side.addWidget(QLabel('Архивы и фотографии'))
+  side.addWidget(QLabel('Архивный поиск'))
   side.addSpacing(12)
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ'),(e.vk,'VK'),(e.telegram,'Telegram'),(e.pastvu,'PastVu')]:
@@ -38,26 +38,27 @@ class Window(QMainWindow):
   for label,fn in [('История поиска',self.history),('Открыть проект',self.open_project),('Сохранить проект',self.save_project),('Удалённые фотографии',self.open_remote_folder)]:
    btn=QPushButton(label); btn.clicked.connect(fn); side.addWidget(btn)
   side.addStretch()
-  main=QVBoxLayout(); main.setSpacing(10); layout.addLayout(main,4)
-  self.query=QPlainTextEdit(); self.query.setPlaceholderText('Имена, прозвища, города, годы — каждый запрос с новой строки'); self.query.setMaximumHeight(100); main.addWidget(self.query)
+  workspace=QWidget(); layout.addWidget(workspace,1); main=QVBoxLayout(workspace); main.setContentsMargins(26,18,26,18); main.setSpacing(10)
+  self.query=QPlainTextEdit(); self.query.setPlaceholderText('Какие фотографии найти? Каждый запрос с новой строки'); self.query.setMaximumHeight(90)
   tools_panel=QWidget(); tools_layout=QVBoxLayout(tools_panel); tools_layout.setContentsMargins(0,0,0,0)
-  tools_toggle=QPushButton('Дополнительные инструменты ▾'); tools_toggle.setCheckable(True); tools_toggle.toggled.connect(tools_panel.setVisible); main.addWidget(tools_toggle); main.addWidget(tools_panel); tools_panel.hide()
+  tools_toggle=QPushButton('Дополнительные инструменты ▾'); tools_toggle.setCheckable(True); tools_toggle.toggled.connect(tools_panel.setVisible); tools_panel.hide()
   scriptbar=QHBoxLayout(); tools_layout.addLayout(scriptbar)
   for label,fn in [('Загрузить сценарий',self.load_script),('Извлечь запросы из текста',self.extract_script),('Отчёт по пробелам',self.gaps)]:
    btn=QPushButton(label); btn.clicked.connect(fn); scriptbar.addWidget(btn)
   self.import_button=QPushButton('Импорт фото по ссылке'); self.import_button.clicked.connect(self.import_link); tools_layout.addWidget(self.import_button)
-  bar=QHBoxLayout(); main.addLayout(bar)
-  self.go=QPushButton('Найти фотографии'); self.go.setObjectName('primary'); self.go.clicked.connect(self.search); bar.addWidget(self.go)
+  bar=QHBoxLayout()
+  self.go=QPushButton('Найти ↑'); self.go.setObjectName('primary'); self.go.clicked.connect(self.search); bar.addWidget(self.go)
   stop=QPushButton('Остановить'); stop.clicked.connect(e.stop.set); bar.addWidget(stop)
   save=QPushButton('Скачать выбранные'); save.clicked.connect(lambda:self.save(False)); bar.addWidget(save)
   allsave=QPushButton('Скачать все'); allsave.clicked.connect(lambda:self.save(True)); bar.addWidget(allsave)
-  self.clear_button=QPushButton('Очистить поиск'); self.clear_button.clicked.connect(self.clear_search); bar.addWidget(self.clear_button)
+  self.clear_button=QPushButton('Новый поиск'); self.clear_button.clicked.connect(self.clear_search); bar.addWidget(self.clear_button)
   self.progress=QProgressBar(); main.addWidget(self.progress)
   gallery_bar=QHBoxLayout(); main.addLayout(gallery_bar)
   self.status=QLabel('Готов к поиску'); gallery_bar.addWidget(self.status); gallery_bar.addStretch()
   for label,mode in [('Сетка',QListWidget.ViewMode.IconMode),('Список',QListWidget.ViewMode.ListMode)]:
    btn=QPushButton(label); btn.clicked.connect(lambda checked=False,m=mode:self.gallery_mode(m)); gallery_bar.addWidget(btn)
   self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(240,160)); self.gallery.setGridSize(QSize(260,205)); self.gallery.setSpacing(6); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview)
+  composer=QWidget(); composer.setObjectName('composer'); compose=QVBoxLayout(composer); compose.setContentsMargins(12,10,12,10); compose.addWidget(self.query); compose.addWidget(tools_panel); compose.addWidget(tools_toggle); compose.addLayout(bar); main.addWidget(composer)
   self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(95); main.addWidget(self.log); self.log.hide()
   view=self.menuBar().addMenu('Вид'); logs=QAction('Журнал поиска',self); logs.setCheckable(True); logs.toggled.connect(self.log.setVisible); view.addAction(logs)
   menu=self.menuBar().addMenu('Правка')
@@ -346,6 +347,6 @@ class Window(QMainWindow):
 
 def main():
  app=QApplication(sys.argv); app.setApplicationName('PhotoFinder Pro'); app.setStyle('Fusion')
- app.setStyleSheet('QWidget {background:#141923;color:#e8eefb;font-size:13px;} QPlainTextEdit,QListWidget,QSpinBox {background:#202938;border:1px solid #354258;border-radius:10px;padding:9px;} QPushButton {background:#29364b;border:1px solid #3b4b64;border-radius:9px;padding:11px;} QPushButton:hover {background:#354966;} QPushButton#primary {background:#3867d6;font-weight:700;} QPushButton:disabled {background:#252b36;color:#788395;} QListWidget::item:selected {background:#3867d6;border-radius:8px;} QProgressBar {border:0;background:#29364b;border-radius:5px;text-align:center;} QProgressBar::chunk {background:#608cff;border-radius:5px;}')
+ app.setStyleSheet('QWidget {background:#212121;color:#ececec;font-size:13px;} QWidget#sidebar {background:#171717;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#303030;border:1px solid #414141;border-radius:18px;} QWidget#composer QPlainTextEdit {background:#303030;border:0;} QPlainTextEdit,QSpinBox {background:#292929;border:1px solid #444;border-radius:9px;padding:8px;} QListWidget {background:#212121;border:0;} QPushButton {background:transparent;border:0;border-radius:8px;padding:9px;} QPushButton:hover,QPushButton:checked {background:#383838;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#ededed;color:#171717;font-weight:700;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#424242;border-radius:8px;} QProgressBar {border:0;background:#303030;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#a3a3a3;border-radius:4px;}')
  w=Window(); w.show(); sys.exit(app.exec())
 if __name__=='__main__':main()

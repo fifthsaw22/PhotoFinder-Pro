@@ -1,0 +1,26 @@
+name: Build macOS
+on:
+  push:
+    branches: [qt-macos]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install PySide6 Pillow certifi pyinstaller
+      - run: python -m py_compile qt_app.py engine.py
+      - run: python -m PyInstaller --noconfirm --windowed --name "PhotoFinder Pro" --osx-bundle-identifier com.photofinder.pro qt_app.py
+      - run: ditto -c -k --keepParent "dist/PhotoFinder Pro.app" PhotoFinder.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoFinder-${{ matrix.os }}
+          path: PhotoFinder.zip

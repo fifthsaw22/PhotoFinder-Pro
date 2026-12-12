@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from collections import defaultdict
 last_request=defaultdict(float)
 api_cache={}
+page_search_cache={}
 class RateLimit(Exception): pass
 Q=queue.Queue(); results=[]; seen=set(); stop=threading.Event()
 def get(url):
@@ -214,7 +215,12 @@ def news(s):
 def public_pages(s,domains):
  import xml.etree.ElementTree as ET
  q=contextual(s)+' ('+' OR '.join('site:'+d for d in domains)+')'
- root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss'})))
+ cached=page_search_cache.get(q)
+ if cached and time.monotonic()-cached[0]<1800:root=cached[1]
+ else:
+  root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss'})))
+  if len(page_search_cache)>=128:page_search_cache.pop(next(iter(page_search_cache)))
+  page_search_cache[q]=(time.monotonic(),root)
  for item in root.findall('.//item')[:15]:
   link=item.findtext('link',''); host=p.urlsplit(link).hostname or ''
   if not any(host==d or host.endswith('.'+d) for d in domains):continue
@@ -234,3 +240,6 @@ def pastvu(s):
  yield from public_pages(s,('pastvu.com',))
 def variants(s):
  return list(dict.fromkeys([contextual(s),s]))
+
+def social_archives(s):
+ yield from public_pages(s,('ok.ru','dzen.ru'))

@@ -1,0 +1,70 @@
+import urllib.request as u, urllib.parse as p,json,threading,queue,os,hashlib,io,csv
+from PIL import Image
+import certifi, ssl
+import time, urllib.error, webbrowser
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
+from collections import defaultdict
+last_request=defaultdict(float)
+class RateLimit(Exception): pass
+Q=queue.Queue(); results=[]; seen=set(); stop=threading.Event()
+def get(url):
+ host=p.urlsplit(url).hostname or ''
+ for attempt in range(3):
+  delay=max(0, 1.5-(time.monotonic()-last_request[host]))
+  if stop.wait(delay):raise InterruptedError('Остановлено')
+  last_request[host]=time.monotonic()
+  try:
+   with u.urlopen(u.Request(url,headers={'User-Agent':'PhotoFinderPersonal/0.3 (personal desktop image research)'}),timeout=30,context=ssl.create_default_context(cafile=certifi.where())) as r:return r.read(40*1024*1024+1)
+  except u.HTTPError as e:
+   if e.code not in (429,503):raise
+   raw=e.headers.get('Retry-After','')
+   try: wait=float(raw)
+   except ValueError:
+    try: wait=(parsedate_to_datetime(raw)-datetime.now(timezone.utc)).total_seconds()
+    except Exception: wait=60*(2**attempt)
+   wait=max(5,wait)
+   if attempt==2 or wait>180:raise RateLimit(f'{host}: HTTP {e.code}; источник приостановлен, повторите позже')
+   Q.put(('log',f'{host}: HTTP {e.code}, ожидание {wait:.0f} сек.'))
+   if stop.wait(wait):raise InterruptedError('Остановлено')
+def api(base,params):
+ d=json.loads(get(base+'?'+p.urlencode(params)))
+ if 'error' in d:raise RuntimeError(str(d['error']))
+ return d
+def commons(s):
+ d=api('https://commons.wikimedia.org/w/api.php',dict(action='query',generator='search',gsrsearch=s,gsrnamespace=6,gsrlimit=50,prop='imageinfo',iiprop='url|extmetadata|size|mime',iiurlwidth=960,format='json'))
+ pages=d.get('query',{}).get('pages',{});Q.put(('log',f'Wikimedia: {len(pages)} результатов API'))
+ for x in pages.values():
+  a=x.get('imageinfo',[{}])[0]; m=a.get('extmetadata',{});
+  if a.get('mime') not in ('image/jpeg','image/png','image/webp','image/tiff'):continue
+  yield (a.get('thumburl') or a.get('url'),a.get('descriptionurl'),m.get('LicenseShortName',{}).get('value','Unknown'),x.get('title',''))
+def openverse(s):
+ for page in range(1,4):
+  d=api('https://api.openverse.org/v1/images/',dict(q=s,page_size=20,page=page))
+  for a in d.get('results',[]):yield (a.get('url'),a.get('foreign_landing_url'),a.get('license','Unknown'),a.get('title',''))
+def loc(s):
+ d=api('https://www.loc.gov/photos/',dict(q=s,fo='json',c=50))
+ for a in d.get('results',[]):
+  urls=a.get('image_url',[])
+  if urls:yield (urls[-1],a.get('id'),a.get('rights_advisory','Unknown'),a.get('title',''))
+def worker(queries,limit,w,h,sources):
+ try:
+  for s in queries:
+   for source in sources:
+    try:
+     Q.put(('log',f'{source.__name__}: {s}'))
+     for url,link,license,title in source(s):
+      if stop.is_set() or len(seen)>=limit:return
+      if not url or any(word in title.lower() for word in ('coat of arms','constituencies','flag of','map of','герб','флаг','карта ')) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif')):continue
+      try:
+       data=get(url); im=Image.open(io.BytesIO(data)).convert('RGB')
+       im.thumbnail((1920,1920))
+       if im.width<w or im.height<h:
+        Q.put(('log',f'Маленькое изображение: {title} ({im.width}x{im.height})'));continue
+       tiny=im.resize((9,8)).convert('L'); px=list(tiny.getdata()); key=sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8))
+       if any((key^k).bit_count()<=4 for k in seen):continue
+       seen.add(key);Q.put(('image',(im,url,link,license,title,s)))
+      except (RateLimit,InterruptedError):raise
+      except Exception as e:Q.put(('log',f'Ошибка загрузки {title}: {e}'));continue
+    except Exception as e:Q.put(('status',source.__name__+': '+str(e)))
+ finally:Q.put(('done',None))

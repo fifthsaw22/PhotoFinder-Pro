@@ -22,23 +22,30 @@ class Window(QMainWindow):
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ'),(e.vk,'VK'),(e.telegram,'Telegram'),(e.pastvu,'PastVu')]:
    c=QCheckBox(name); c.setChecked(True); c.hide(); self.sources.append((fn,c))
+  settings=QWidget(); settings_layout=QVBoxLayout(settings); settings_layout.setContentsMargins(0,0,0,0); settings_layout.setSpacing(7)
+  settings_toggle=QPushButton('Параметры поиска ▾'); settings_toggle.setCheckable(True); settings_toggle.setChecked(False); settings_toggle.toggled.connect(settings.setVisible); side.addWidget(settings_toggle)
+  side.addWidget(settings); settings.hide()
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',600,1920),('Мин. высота',400,1920)]:
-   side.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); side.addWidget(s); self.fields.append(s)
-  self.strict=QCheckBox('Строгий поиск по подписи'); side.addWidget(self.strict)
+   settings_layout.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); settings_layout.addWidget(s); self.fields.append(s)
+  self.strict=QCheckBox('Строгий поиск по подписи'); settings_layout.addWidget(self.strict)
   self.years=[]
   for label,value in [('Год от',1980),('Год до',2009)]:
-   side.addWidget(QLabel(label)); spin=QSpinBox(); spin.setRange(1900,2026); spin.setValue(value); side.addWidget(spin); self.years.append(spin)
+   settings_layout.addWidget(QLabel(label)); spin=QSpinBox(); spin.setRange(1900,2026); spin.setValue(value); settings_layout.addWidget(spin); self.years.append(spin)
   self.remote_status=QLabel('● Удалённый доступ выключен'); self.remote_status.setWordWrap(True); side.addWidget(self.remote_status)
   remote_btn=QPushButton('Включить удалённый доступ'); remote_btn.clicked.connect(self.enable_remote); side.addWidget(remote_btn)
   self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); side.addWidget(self.update_button)
+  for label,fn in [('История поиска',self.history),('Открыть проект',self.open_project),('Сохранить проект',self.save_project),('Удалённые фотографии',self.open_remote_folder)]:
+   btn=QPushButton(label); btn.clicked.connect(fn); side.addWidget(btn)
   side.addStretch()
   main=QVBoxLayout(); main.setSpacing(10); layout.addLayout(main,4)
   self.query=QPlainTextEdit(); self.query.setPlaceholderText('Имена, прозвища, города, годы — каждый запрос с новой строки'); self.query.setMaximumHeight(100); main.addWidget(self.query)
-  scriptbar=QHBoxLayout(); main.addLayout(scriptbar)
+  tools_panel=QWidget(); tools_layout=QVBoxLayout(tools_panel); tools_layout.setContentsMargins(0,0,0,0)
+  tools_toggle=QPushButton('Дополнительные инструменты ▾'); tools_toggle.setCheckable(True); tools_toggle.toggled.connect(tools_panel.setVisible); main.addWidget(tools_toggle); main.addWidget(tools_panel); tools_panel.hide()
+  scriptbar=QHBoxLayout(); tools_layout.addLayout(scriptbar)
   for label,fn in [('Загрузить сценарий',self.load_script),('Извлечь запросы из текста',self.extract_script),('Отчёт по пробелам',self.gaps)]:
    btn=QPushButton(label); btn.clicked.connect(fn); scriptbar.addWidget(btn)
-  self.import_button=QPushButton('Импорт фото по ссылке'); self.import_button.clicked.connect(self.import_link); main.addWidget(self.import_button)
+  self.import_button=QPushButton('Импорт фото по ссылке'); self.import_button.clicked.connect(self.import_link); tools_layout.addWidget(self.import_button)
   bar=QHBoxLayout(); main.addLayout(bar)
   self.go=QPushButton('Найти фотографии'); self.go.setObjectName('primary'); self.go.clicked.connect(self.search); bar.addWidget(self.go)
   stop=QPushButton('Остановить'); stop.clicked.connect(e.stop.set); bar.addWidget(stop)
@@ -46,7 +53,10 @@ class Window(QMainWindow):
   allsave=QPushButton('Скачать все'); allsave.clicked.connect(lambda:self.save(True)); bar.addWidget(allsave)
   self.clear_button=QPushButton('Очистить поиск'); self.clear_button.clicked.connect(self.clear_search); bar.addWidget(self.clear_button)
   self.progress=QProgressBar(); main.addWidget(self.progress)
-  self.status=QLabel('Готов к поиску'); main.addWidget(self.status)
+  gallery_bar=QHBoxLayout(); main.addLayout(gallery_bar)
+  self.status=QLabel('Готов к поиску'); gallery_bar.addWidget(self.status); gallery_bar.addStretch()
+  for label,mode in [('Сетка',QListWidget.ViewMode.IconMode),('Список',QListWidget.ViewMode.ListMode)]:
+   btn=QPushButton(label); btn.clicked.connect(lambda checked=False,m=mode:self.gallery_mode(m)); gallery_bar.addWidget(btn)
   self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(240,160)); self.gallery.setGridSize(QSize(260,205)); self.gallery.setSpacing(6); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview)
   self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(95); main.addWidget(self.log); self.log.hide()
   view=self.menuBar().addMenu('Вид'); logs=QAction('Журнал поиска',self); logs.setCheckable(True); logs.toggled.connect(self.log.setVisible); view.addAction(logs)
@@ -60,6 +70,10 @@ class Window(QMainWindow):
   remote_menu=self.menuBar().addMenu('Удалённое управление')
   remote_action=QAction('Подключить GitHub Remote',self); remote_action.triggered.connect(self.enable_remote); remote_menu.addAction(remote_action)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
+ def gallery_mode(self,mode):
+  self.gallery.setViewMode(mode); self.gallery.setGridSize(QSize(260,205) if mode==QListWidget.ViewMode.IconMode else QSize()); self.gallery.setIconSize(QSize(240,160) if mode==QListWidget.ViewMode.IconMode else QSize(100,70))
+ def open_remote_folder(self):
+  folder=Path.home()/'Pictures'/'PhotoFinder Remote'; folder.mkdir(parents=True,exist_ok=True); QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
  def save_project(self):
   if self.running:return
   import json, os, tempfile

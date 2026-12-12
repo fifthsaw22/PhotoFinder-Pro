@@ -135,7 +135,7 @@ class Window(QMainWindow):
      self.remote_pending=False;continue
     self.remote_pending=False
     self.remote_job=(issue['number'],job)
-    self.query.setPlainText('\\n'.join(job['queries']))
+    self.query.setPlainText('\n'.join(job['queries']))
     self.fields[0].setValue(job['limit']); self.fields[1].setValue(job['min_width']); self.fields[2].setValue(job['min_height'])
     self.strict.setChecked(job['strict']); self.years[0].setValue(job['year_from']); self.years[1].setValue(job['year_to'])
     self.search()

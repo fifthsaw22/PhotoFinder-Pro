@@ -2,7 +2,7 @@ import sys, threading, csv, io, zipfile, xml.etree.ElementTree as ET
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize, QUrl
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction, QDesktopServices
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox)
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox,QInputDialog)
 import engine as e
 import qt_updater as updater
 import queue, subprocess
@@ -34,6 +34,7 @@ class Window(QMainWindow):
   for label,fn in [('Загрузить сценарий',self.load_script),('Извлечь запросы из текста',self.extract_script),('Отчёт по пробелам',self.gaps)]:
    btn=QPushButton(label); btn.clicked.connect(fn); scriptbar.addWidget(btn)
   research=QPushButton('Бесплатный поиск: VK, Яндекс, СМИ'); research.clicked.connect(self.research); main.addWidget(research)
+  self.import_button=QPushButton('Импорт фото по ссылке'); self.import_button.clicked.connect(self.import_link); main.addWidget(self.import_button)
   bar=QHBoxLayout(); main.addLayout(bar)
   self.go=QPushButton('Начать поиск'); self.go.clicked.connect(self.search); bar.addWidget(self.go)
   stop=QPushButton('Остановить'); stop.clicked.connect(e.stop.set); bar.addWidget(stop)
@@ -116,6 +117,17 @@ class Window(QMainWindow):
    if not n:lines.append('YouGen (проверьте сцену): Историческая реконструкция, '+ ' '.join(q.split()[:7]))
   try:Path(name).write_text('\n'.join(lines),encoding='utf-8')
   except Exception as ex:QMessageBox.warning(self,'Отчёт',str(ex))
+ def import_link(self):
+  if self.running or not self.go.isEnabled():return
+  url,ok=QInputDialog.getText(self,'Импорт фотографий','Ссылка на открытую публикацию:')
+  if not ok or not url.strip():return
+  url=url.strip()
+  if QUrl(url).scheme() not in ('http','https'):QMessageBox.warning(self,'Импорт','Введите ссылку HTTP/HTTPS');return
+  n,w,h=[s.value() for s in self.fields]
+  self.last_queries=list(dict.fromkeys(getattr(self,'last_queries',[])+[url]))
+  e.stop.clear(); self.running=True; self.go.setEnabled(False); self.clear_button.setEnabled(False); self.import_button.setEnabled(False)
+  self.progress.setRange(0,len(self.results)+n); self.progress.setValue(len(self.results))
+  threading.Thread(target=e.import_page,args=(url,len(e.seen)+n,w,h),daemon=True).start()
  def research(self):
   queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]
   if not queries:return
@@ -135,7 +147,7 @@ class Window(QMainWindow):
   lo,hi=[x.value() for x in self.years]
   if lo>hi:QMessageBox.warning(self,'Поиск','Проверьте диапазон лет.');return
   self.last_queries=queries[:]
-  n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True; self.clear_button.setEnabled(False)
+  n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True; self.clear_button.setEnabled(False); self.import_button.setEnabled(False)
   threading.Thread(target=e.worker,args=(queries,n,w,h,sources,self.strict.isChecked(),lo,hi),daemon=True).start()
  def poll(self):
   self.update_poll()
@@ -144,7 +156,7 @@ class Window(QMainWindow):
    if kind=='image':
     im=val[0].copy(); im.thumbnail((180,120)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])+'\nСовпадение подписи: '+str(e.relevance(val[5],val[4]))+'%'); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}')
    elif kind=='done':
-    self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}')
+    self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.import_button.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}')
    else:self.log.appendPlainText(str(val))
  def preview(self,item):
   im,url,link,lic,title,query=self.results[item.data(Qt.ItemDataRole.UserRole)]

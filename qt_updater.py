@@ -2,21 +2,14 @@ import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pat
 import certifi, sys, shutil, urllib.error
 VERSION='0.6.0'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
+RAW='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/'
 def fetch(name,ref):
- url=API+name+'?ref='+ref
- req=urllib.request.Request(url,headers={'User-Agent':'PhotoFinder-Pro','Accept':'application/vnd.github+json','Cache-Control':'no-cache'})
- with urllib.request.urlopen(req,timeout=30,context=ssl.create_default_context(cafile=certifi.where())) as r:
-  obj=json.load(r)
- data=base64.b64decode(obj['content'])
- if hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()!=obj['sha']:raise ValueError('Ошибка проверки файла')
- return data
+ url=RAW+ref+'/'+name
+ req=urllib.request.Request(url,headers={'User-Agent':'PhotoFinder-Pro','Cache-Control':'no-cache'})
+ with urllib.request.urlopen(req,timeout=60,context=ssl.create_default_context(cafile=certifi.where())) as r:
+  return r.read()
 def check():
- try:
-  m=json.loads(fetch('qt-updates.json','qt-macos'))
- except urllib.error.HTTPError as ex:
-  if ex.code not in (403,429):raise
-  url='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/qt-macos/qt-updates.json'
-  with urllib.request.urlopen(url,timeout=30,context=ssl.create_default_context(cafile=certifi.where())) as r:m=json.load(r)
+ m=json.loads(fetch('qt-updates.json','qt-macos'))
  if not re.fullmatch(r'\d+\.\d+\.\d+',m['version']) or not re.fullmatch(r'[a-f0-9]{40}',m['commit']):raise ValueError('Некорректное обновление')
  return m if tuple(map(int,m['version'].split('.')))>tuple(map(int,VERSION.split('.'))) else None
 def install(m,notify):
@@ -33,6 +26,7 @@ def install(m,notify):
    except urllib.error.HTTPError as ex:
     if ex.code in (403,429):raise RuntimeError('Лимит GitHub исчерпан. Повторите обновление позже.') from ex
     raise
+   if hashlib.sha256(data).hexdigest()!=m.get('sha256',{}).get(name):raise ValueError('Ошибка контрольной суммы: '+name)
    compile(data,name,'exec'); (p/name).write_bytes(data)
   notify('Сборка новой версии (несколько минут)...')
   log=pathlib.Path.home()/'Library/Logs/PhotoFinder-update.log'; log.parent.mkdir(exist_ok=True)

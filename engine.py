@@ -1,6 +1,6 @@
 import urllib.request as u, urllib.parse as p,json,threading,queue,os,hashlib,io,csv
 from PIL import Image
-import certifi, ssl
+import certifi, ssl, re
 import time, urllib.error, webbrowser
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
@@ -32,14 +32,14 @@ def api(base,params):
  if 'error' in d:raise RuntimeError(str(d['error']))
  return d
 def commons(s):
- d=api('https://commons.wikimedia.org/w/api.php',dict(action='query',generator='search',gsrsearch=s,gsrnamespace=6,gsrlimit=50,prop='imageinfo',iiprop='url|extmetadata|size|mime',iiurlwidth=960,format='json'))
+ d=api('https://commons.wikimedia.org/w/api.php',dict(action='query',generator='search',gsrsearch=s,gsrnamespace=6,gsrlimit=50,prop='imageinfo',iiprop='url|extmetadata|size|mime',iiurlwidth=1920,format='json'))
  pages=d.get('query',{}).get('pages',{});Q.put(('log',f'Wikimedia: {len(pages)} результатов API'))
  for x in pages.values():
   a=x.get('imageinfo',[{}])[0]; m=a.get('extmetadata',{});
   if a.get('mime') not in ('image/jpeg','image/png','image/webp','image/tiff'):continue
   yield (a.get('thumburl') or a.get('url'),a.get('descriptionurl'),m.get('LicenseShortName',{}).get('value','Unknown'),x.get('title',''))
 def openverse(s):
- for page in range(1,4):
+ for page in range(1,6):
   d=api('https://api.openverse.org/v1/images/',dict(q=s,page_size=20,page=page))
   for a in d.get('results',[]):yield (a.get('url'),a.get('foreign_landing_url'),a.get('license','Unknown'),a.get('title',''))
 def loc(s):
@@ -55,9 +55,13 @@ def worker(queries,limit,w,h,sources):
      Q.put(('log',f'{source.__name__}: {s}'))
      for url,link,license,title in source(s):
       if stop.is_set() or len(seen)>=limit:return
-      if not url or any(word in title.lower() for word in ('coat of arms','constituencies','flag of','map of','герб','флаг','карта ')) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif')):continue
+      if not url or p.urlsplit(url).scheme not in ('http','https'):continue
+      label=re.sub(r'[_-]+',' ',str(title)).lower()
+      if re.search(r'\b(?:coat of arms|constituencies|flag of|map of|maps|postage stamp|postage stamps|banknote|passport|decree|diagram|heraldry|герб\w*|флаг\w*|карт[аы]|марка|почтовые марки|банкнот\w*|указ\w*|схема)\b',label) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif','.djvu')):continue
       try:
-       data=get(url); im=Image.open(io.BytesIO(data)).convert('RGB')
+       data=get(url)
+       if len(data)>40*1024*1024:continue
+       im=Image.open(io.BytesIO(data)).convert('RGB')
        im.thumbnail((1920,1920))
        if im.width<w or im.height<h:
         Q.put(('log',f'Маленькое изображение: {title} ({im.width}x{im.height})'));continue

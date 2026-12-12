@@ -1,6 +1,6 @@
 import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pathlib, os
-import certifi, sys, shutil
-VERSION='0.5.8'
+import certifi, sys, shutil, urllib.error
+VERSION='0.6.0'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
 def fetch(name,ref):
  url=API+name+'?ref='+ref
@@ -11,7 +11,12 @@ def fetch(name,ref):
  if hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()!=obj['sha']:raise ValueError('Ошибка проверки файла')
  return data
 def check():
- m=json.loads(fetch('qt-updates.json','qt-macos'))
+ try:
+  m=json.loads(fetch('qt-updates.json','qt-macos'))
+ except urllib.error.HTTPError as ex:
+  if ex.code not in (403,429):raise
+  url='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/qt-macos/qt-updates.json'
+  with urllib.request.urlopen(url,timeout=30,context=ssl.create_default_context(cafile=certifi.where())) as r:m=json.load(r)
  if not re.fullmatch(r'\d+\.\d+\.\d+',m['version']) or not re.fullmatch(r'[a-f0-9]{40}',m['commit']):raise ValueError('Некорректное обновление')
  return m if tuple(map(int,m['version'].split('.')))>tuple(map(int,VERSION.split('.'))) else None
 def install(m,notify):
@@ -23,7 +28,12 @@ def install(m,notify):
  with tempfile.TemporaryDirectory(prefix='photofinder-') as tmp:
   p=pathlib.Path(tmp)
   for name in ('qt_app.py','engine.py','qt_updater.py'):
-   data=fetch(name,m['commit']); compile(data,name,'exec'); (p/name).write_bytes(data)
+   try:
+    data=fetch(name,m['commit'])
+   except urllib.error.HTTPError as ex:
+    if ex.code in (403,429):raise RuntimeError('Лимит GitHub исчерпан. Повторите обновление позже.') from ex
+    raise
+   compile(data,name,'exec'); (p/name).write_bytes(data)
   notify('Сборка новой версии (несколько минут)...')
   log=pathlib.Path.home()/'Library/Logs/PhotoFinder-update.log'; log.parent.mkdir(exist_ok=True)
   with log.open('w') as f:

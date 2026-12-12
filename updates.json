@@ -1,9 +1,9 @@
 {
-  "version": "0.4.3",
-  "notes": "Чистое поле поиска, прямые горячие клавиши и проверка обновлений через API GitHub.",
-  "commit": "40a594e7c3e867cc2aa4114c2bcc9b9f479c8f04",
+  "version": "0.4.4",
+  "notes": "Увеличенные миниатюры и область предпросмотра.",
+  "commit": "f85b394317962d773b2acb82e9fe4b7a55197b7e",
   "files": {
-    "app.py": "199716d3639235fb5a34848451407552eca689a2f3b725d806b46520ec9f37ae",
-    "updater.py": "5cae67cd7199fde4bd01b2652a8eb82483b1167c9fd09639e21a6ea3aa56598d"
+    "app.py": "a17f15aee451c804427b50539a4e56fb96a2cfdfbd7c604688542130eb8c1e78",
+    "updater.py": "c97cbd8e4772cbd227dd4027c1f2cbab5b1d339dde345dad00b5522d5adc0233"
   }
 }

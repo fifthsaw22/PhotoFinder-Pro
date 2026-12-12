@@ -10,11 +10,11 @@ import queue, subprocess
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.5.1'); self.resize(1150,780)
+  self.setWindowTitle('PhotoFinder Pro 0.5.2'); self.resize(1150,780)
   self.results=[]; self.running=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
-  side.addWidget(QLabel('PhotoFinder Pro'))
+  side.addWidget(QLabel('PhotoFinder Pro 0.5.2'))
   side.addWidget(QLabel('Источники'))
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress')]:

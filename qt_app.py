@@ -17,7 +17,7 @@ class Window(QMainWindow):
   brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:23px;font-weight:700;color:#eaf0ff'); side.addWidget(brand)
   side.addWidget(QLabel('ARCHIVE SEARCH · 0.8.0'))
   self.sources=[]
-  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ')]:
+  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ'),(e.vk,'VK'),(e.telegram,'Telegram'),(e.pastvu,'PastVu')]:
    c=QCheckBox(name); c.setChecked(True); c.hide(); self.sources.append((fn,c))
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',600,1920),('Мин. высота',400,1920)]:
@@ -48,7 +48,16 @@ class Window(QMainWindow):
   menu=self.menuBar().addMenu('Правка')
   for name,method,key in [('Копировать','copy',QKeySequence.StandardKey.Copy),('Вставить','paste',QKeySequence.StandardKey.Paste),('Вырезать','cut',QKeySequence.StandardKey.Cut),('Выделить всё','selectAll',QKeySequence.StandardKey.SelectAll),('Отменить','undo',QKeySequence.StandardKey.Undo)]:
    act=QAction(name,self); act.setShortcut(QKeySequence(key)); act.triggered.connect(lambda checked=False,m=method:self.edit(m)); menu.addAction(act)
+  history_action=QAction('История запросов',self); history_action.triggered.connect(self.history); view.addAction(history_action)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
+ def history(self):
+  if self.running:return
+  import json
+  try: rows=json.loads((Path.home()/'Library/Application Support/PhotoFinder Pro/history.json').read_text())
+  except Exception:rows=[]
+  if not rows:return
+  labels=[' | '.join(x) for x in rows]; value,ok=QInputDialog.getItem(self,'История','Запрос:',labels,0,False)
+  if ok:self.query.setPlainText('\n'.join(rows[labels.index(value)]))
  def check_update(self):
   if self.running:
    QMessageBox.warning(self,'Обновление','Сначала завершите поиск.');return
@@ -147,6 +156,12 @@ class Window(QMainWindow):
   lo,hi=[x.value() for x in self.years]
   if lo>hi:QMessageBox.warning(self,'Поиск','Проверьте диапазон лет.');return
   self.last_queries=queries[:]
+  try:
+   import json
+   history=Path.home()/'Library/Application Support/PhotoFinder Pro'; history.mkdir(parents=True,exist_ok=True)
+   file=history/'history.json'; old=json.loads(file.read_text()) if file.exists() else []
+   file.write_text(json.dumps([queries]+[x for x in old if x!=queries][:49],ensure_ascii=False),encoding='utf-8')
+  except Exception as ex:self.log.appendPlainText(str(ex))
   n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True; self.clear_button.setEnabled(False); self.import_button.setEnabled(False)
   threading.Thread(target=e.worker,args=(queries,n,w,h,sources,self.strict.isChecked(),lo,hi),daemon=True).start()
  def poll(self):

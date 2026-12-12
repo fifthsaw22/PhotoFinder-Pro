@@ -10,11 +10,11 @@ import queue, subprocess
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.5.2'); self.resize(1150,780)
+  self.setWindowTitle('PhotoFinder Pro 0.5.3'); self.resize(1150,780)
   self.results=[]; self.running=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
-  side.addWidget(QLabel('PhotoFinder Pro 0.5.2'))
+  side.addWidget(QLabel('PhotoFinder Pro 0.5.3'))
   side.addWidget(QLabel('Источники'))
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress')]:
@@ -40,7 +40,11 @@ class Window(QMainWindow):
    act=QAction(name,self); act.setShortcut(QKeySequence(key)); act.triggered.connect(lambda checked=False,m=method:self.edit(m)); menu.addAction(act)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
  def check_update(self):
+  if self.running:
+   QMessageBox.warning(self,'Обновление','Сначала завершите поиск.');return
+  if self.results and QMessageBox.question(self,'Обновление','Сохраните нужные фотографии перед обновлением. Продолжить?')!=QMessageBox.StandardButton.Yes:return
   self.update_button.setEnabled(False)
+  self.go.setEnabled(False)
   def task():
    try:self.update_events.put(('check',updater.check()))
    except Exception as ex:self.update_events.put(('error',str(ex)))
@@ -58,9 +62,14 @@ class Window(QMainWindow):
    elif kind=='check':QMessageBox.information(self,'Обновление','Установлена последняя версия.')
    elif kind=='error':QMessageBox.warning(self,'Обновление',val+'\nСтарая версия сохранена.')
    elif kind=='ready':
-    QMessageBox.information(self,'Обновление','Новая версия установлена отдельно. Старая версия сохранена.')
-    subprocess.Popen(['/usr/bin/open','-n',val])
+    try:
+     subprocess.run(['/usr/bin/open','-n',val],check=True)
+    except Exception as ex:
+     QMessageBox.warning(self,'Обновление','Не удалось открыть новую версию: '+str(ex))
+    else:
+     self.close(); QApplication.quit(); return
    self.update_button.setEnabled(True)
+   self.go.setEnabled(True)
  def edit(self,method):
   w=QApplication.focusWidget()
   if w and hasattr(w,method):getattr(w,method)()

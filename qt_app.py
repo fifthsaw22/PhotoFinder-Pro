@@ -11,13 +11,14 @@ import remote_agent as remote
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.8.0'); self.resize(1280,850)
+  self.setWindowTitle('PhotoFinder Pro 0.8.0'); self.resize(1280,850); self.setMinimumSize(900,600)
   self.results=[]; self.running=False
   self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
-  base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
-  side=QVBoxLayout(); layout.addLayout(side,1)
+  base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base); layout.setContentsMargins(18,18,18,18); layout.setSpacing(18)
+  side=QVBoxLayout(); side.setSpacing(10); layout.addLayout(side,1)
   brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:23px;font-weight:700;color:#eaf0ff'); side.addWidget(brand)
-  side.addWidget(QLabel('ARCHIVE SEARCH · 0.8.0'))
+  side.addWidget(QLabel('Архивы и фотографии'))
+  side.addSpacing(12)
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ'),(e.vk,'VK'),(e.telegram,'Telegram'),(e.pastvu,'PastVu')]:
    c=QCheckBox(name); c.setChecked(True); c.hide(); self.sources.append((fn,c))
@@ -28,10 +29,12 @@ class Window(QMainWindow):
   self.years=[]
   for label,value in [('Год от',1980),('Год до',2009)]:
    side.addWidget(QLabel(label)); spin=QSpinBox(); spin.setRange(1900,2026); spin.setValue(value); side.addWidget(spin); self.years.append(spin)
+  self.remote_status=QLabel('● Удалённый доступ выключен'); self.remote_status.setWordWrap(True); side.addWidget(self.remote_status)
+  remote_btn=QPushButton('Включить удалённый доступ'); remote_btn.clicked.connect(self.enable_remote); side.addWidget(remote_btn)
   self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); side.addWidget(self.update_button)
   side.addStretch()
-  main=QVBoxLayout(); layout.addLayout(main,4)
-  self.query=QPlainTextEdit(); self.query.setPlaceholderText('Имена, прозвища, города, годы — каждый запрос с новой строки'); self.query.setMaximumHeight(120); main.addWidget(self.query)
+  main=QVBoxLayout(); main.setSpacing(10); layout.addLayout(main,4)
+  self.query=QPlainTextEdit(); self.query.setPlaceholderText('Имена, прозвища, города, годы — каждый запрос с новой строки'); self.query.setMaximumHeight(100); main.addWidget(self.query)
   scriptbar=QHBoxLayout(); main.addLayout(scriptbar)
   for label,fn in [('Загрузить сценарий',self.load_script),('Извлечь запросы из текста',self.extract_script),('Отчёт по пробелам',self.gaps)]:
    btn=QPushButton(label); btn.clicked.connect(fn); scriptbar.addWidget(btn)
@@ -44,7 +47,7 @@ class Window(QMainWindow):
   self.clear_button=QPushButton('Очистить поиск'); self.clear_button.clicked.connect(self.clear_search); bar.addWidget(self.clear_button)
   self.progress=QProgressBar(); main.addWidget(self.progress)
   self.status=QLabel('Готов к поиску'); main.addWidget(self.status)
-  self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(220,146)); self.gallery.setGridSize(QSize(245,190)); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview)
+  self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(240,160)); self.gallery.setGridSize(QSize(260,205)); self.gallery.setSpacing(6); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview)
   self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(95); main.addWidget(self.log); self.log.hide()
   view=self.menuBar().addMenu('Вид'); logs=QAction('Журнал поиска',self); logs.setCheckable(True); logs.toggled.connect(self.log.setVisible); view.addAction(logs)
   menu=self.menuBar().addMenu('Правка')
@@ -124,6 +127,7 @@ class Window(QMainWindow):
    self.remote_events.put(('start',issue,job))
    return True
   threading.Thread(target=remote.run_loop,args=(on_job,lambda m:self.remote_events.put(('notice',m)),self.remote_shutdown),daemon=True).start()
+  self.remote_status.setText('● Удалённый доступ включён'); self.remote_status.setStyleSheet('color:#55c99a')
   self.status.setText('Удалённое управление включено')
  def remote_poll(self):
   while not self.remote_events.empty():
@@ -272,7 +276,7 @@ class Window(QMainWindow):
   while not e.Q.empty():
    kind,val=e.Q.get()
    if kind=='image':
-    im=val[0].copy(); im.thumbnail((220,146)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])+'\nСовпадение подписи: '+str(e.relevance(val[5],val[4]))+'%'); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}')
+    im=val[0].copy(); im.thumbnail((240,160)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])+'\nСовпадение подписи: '+str(e.relevance(val[5],val[4]))+'%'); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}')
    elif kind=='done':
     items=[self.gallery.takeItem(0) for _ in range(self.gallery.count())]; items.sort(key=lambda i:e.rank_result(self.results[i.data(Qt.ItemDataRole.UserRole)]),reverse=True)
     for item in items:self.gallery.addItem(item)

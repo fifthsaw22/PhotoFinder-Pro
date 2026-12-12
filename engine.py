@@ -34,7 +34,7 @@ def api(base,params):
 def commons(s):
  d=api('https://commons.wikimedia.org/w/api.php',dict(action='query',generator='search',gsrsearch=s,gsrnamespace=6,gsrlimit=50,prop='imageinfo',iiprop='url|extmetadata|size|mime',iiurlwidth=1920,format='json'))
  pages=d.get('query',{}).get('pages',{});Q.put(('log',f'Wikimedia: {len(pages)} результатов API'))
- for x in pages.values():
+ for x in sorted(pages.values(),key=lambda x:x.get('index',9999)):
   a=x.get('imageinfo',[{}])[0]; m=a.get('extmetadata',{});
   if a.get('mime') not in ('image/jpeg','image/png','image/webp','image/tiff'):continue
   yield (a.get('thumburl') or a.get('url'),a.get('descriptionurl'),m.get('LicenseShortName',{}).get('value','Unknown'),x.get('title',''))
@@ -49,14 +49,18 @@ def loc(s):
   if urls:yield (urls[-1],a.get('id'),a.get('rights_advisory','Unknown'),a.get('title',''))
 def worker(queries,limit,w,h,sources):
  try:
-  for s in queries:
+  for idx,s in enumerate(queries):
+   quota=(limit*(idx+1)+len(queries)-1)//len(queries)
    for source in sources:
+    if len(seen)>=quota:break
     try:
      Q.put(('log',f'{source.__name__}: {s}'))
      for url,link,license,title in source(s):
       if stop.is_set() or len(seen)>=limit:return
+      if len(seen)>=quota:break
       if not url or p.urlsplit(url).scheme not in ('http','https'):continue
       label=re.sub(r'[_-]+',' ',str(title)).lower()
+      if re.search(r'\b(?:кадр из|сериал\w*|кинофильм\w*|постер\w*|нейросеть|ai generated|film still|movie poster|tv series|fan art)\b',label):continue
       if re.search(r'\b(?:coat of arms|constituencies|flag of|map of|maps|postage stamp|postage stamps|banknote|passport|decree|diagram|heraldry|герб\w*|флаг\w*|карт[аы]|марка|почтовые марки|банкнот\w*|указ\w*|схема)\b',label) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif','.djvu')):continue
       try:
        data=get(url)

@@ -32,7 +32,7 @@ def api(base,params):
  if 'error' in d:raise RuntimeError(str(d['error']))
  return d
 def commons(s):
- d=api('https://commons.wikimedia.org/w/api.php',dict(action='query',generator='search',gsrsearch=s,gsrnamespace=6,gsrlimit=50,prop='imageinfo',iiprop='url|extmetadata|size|mime',iiurlwidth=1920,format='json'))
+ d=api('https://commons.wikimedia.org/w/api.php',dict(action='query',generator='search',gsrsearch=contextual(s),gsrnamespace=6,gsrlimit=50,prop='imageinfo',iiprop='url|extmetadata|size|mime',iiurlwidth=1920,format='json'))
  pages=d.get('query',{}).get('pages',{});Q.put(('log',f'Wikimedia: {len(pages)} результатов API'))
  for x in sorted(pages.values(),key=lambda x:x.get('index',9999)):
   a=x.get('imageinfo',[{}])[0]; m=a.get('extmetadata',{});
@@ -40,7 +40,7 @@ def commons(s):
   yield (a.get('thumburl') or a.get('url'),a.get('descriptionurl'),m.get('LicenseShortName',{}).get('value','Unknown'),x.get('title',''))
 def openverse(s):
  for page in range(1,6):
-  d=api('https://api.openverse.org/v1/images/',dict(q=s,page_size=20,page=page))
+  d=api('https://api.openverse.org/v1/images/',dict(q=contextual(s),page_size=20,page=page))
   for a in d.get('results',[]):yield (a.get('url'),a.get('foreign_landing_url'),a.get('license','Unknown'),a.get('title',''))
 def loc(s):
  d=api('https://www.loc.gov/photos/',dict(q=s,fo='json',c=50))
@@ -90,7 +90,7 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
       if re.search(r'\b(?:кадр из|сериал\w*|кинофильм\w*|постер\w*|нейросеть|ai generated|film still|movie poster|tv series|fan art)\b',label):continue
       if re.search(r'\b(?:coat of arms|constituencies|flag of|map of|maps|postage stamp|postage stamps|banknote|passport|decree|diagram|heraldry|герб\w*|флаг\w*|карт[аы]|марка|почтовые марки|банкнот\w*|указ\w*|схема)\b',label) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif','.djvu')):continue
       years=[int(y) for y in re.findall(r'\\b(?:19\\d{2}|20[0-2]\\d)\\b',label)]
-      if strict and (relevance(s,title)<35 or (years and not any(start_year<=y<=end_year for y in years))):continue
+      if strict and (relevance(s,title)<70 or (years and not any(start_year<=y<=end_year for y in years))):continue
       try:
        data=get(url)
        if len(data)>40*1024*1024:continue
@@ -105,3 +105,12 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
       except Exception as e:Q.put(('log',f'Ошибка загрузки {title}: {e}'));continue
     except Exception as e:Q.put(('status',source.__name__+': '+str(e)))
  finally:Q.put(('done',None))
+
+# Context aliases for the documentary test corpus; not identity verification.
+ALIASES={'тяп-ляп':'Тяп-ляп ОПГ Казань','сергей антипов':'Сергей Антипов Тяп-ляп Казань','хади такташ':'Хади Такташ ОПГ Казань','радик галиакберов':'Радик Галиакберов Раджа ОПГ','сергей тимофеев':'Сергей Тимофеев Сильвестр Ореховская ОПГ'}
+def contextual(q):
+ return ALIASES.get(q.strip().lower(),q)
+def browser_links(q):
+ q=contextual(q)
+ enc=lambda x:p.quote_plus(x)
+ return [('Яндекс Картинки','https://yandex.ru/images/search?text='+enc(q)),('Google Images','https://www.google.com/search?tbm=isch&q='+enc(q)),('VK — публичные публикации','https://www.google.com/search?q='+enc(q+' site:vk.com')),('Telegram — публичные публикации','https://www.google.com/search?q='+enc(q+' site:t.me')),('СМИ','https://www.google.com/search?q='+enc(q+' (site:kommersant.ru OR site:lenta.ru OR site:aif.ru)')),('PastVu','https://www.google.com/search?q='+enc(q+' site:pastvu.com'))]

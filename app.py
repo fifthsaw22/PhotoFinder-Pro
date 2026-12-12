@@ -97,24 +97,30 @@ def save():
   for i,(im,url,link,lic,title,s) in enumerate(results,1):
    name=f'{i:04d}.jpg';im.save(os.path.join(folder,name),quality=94);writer.writerow([name,title,s,link,url,lic])
  messagebox.showinfo('Готово',f'Сохранено {len(results)} фотографий и sources.csv')
-root=tk.Tk();root.title('PhotoFinder Pro 0.4.2');root.geometry('1150x780');root.minsize(850,600);errors=[];thumbs=[]
+root=tk.Tk();root.title('PhotoFinder Pro 0.4.3');root.geometry('1150x780');root.minsize(850,600);errors=[];thumbs=[]
 frame=ttk.Frame(root,padding=22);frame.pack(fill='both',expand=True)
-ttk.Label(frame,text='PhotoFinder Pro',font=('Arial',24,'bold')).pack(anchor='w');ttk.Label(frame,text='Поисковые запросы — каждый с новой строки').pack(anchor='w');query=tk.Text(frame,height=5,undo=True,wrap='word',padx=10,pady=8,font=('Arial',14));query.pack(fill='x');query.insert('1.0','Kazan')
+ttk.Label(frame,text='PhotoFinder Pro',font=('Arial',24,'bold')).pack(anchor='w');ttk.Label(frame,text='Поисковые запросы — каждый с новой строки').pack(anchor='w');query=tk.Text(frame,height=5,undo=True,wrap='word',padx=10,pady=8,font=('Arial',14));query.pack(fill='x');query.focus_set()
 def edit_key(event, action):
  w=event.widget
  try:
   if action=='all':
-   if isinstance(w,tk.Text):w.tag_add('sel','1.0','end-1c')
-   else:w.selection_range(0,'end')
+   w.tag_add('sel','1.0','end-1c')
   elif action=='undo':
-   if isinstance(w,tk.Text):w.edit_undo()
-  else:w.event_generate(action)
+   w.edit_undo()
+  elif action=='paste':
+   value=w.clipboard_get()
+   if w.tag_ranges('sel'):w.delete('sel.first','sel.last')
+   w.insert('insert',value)
+  elif w.tag_ranges('sel'):
+   value=w.get('sel.first','sel.last')
+   w.clipboard_clear();w.clipboard_append(value)
+   if action=='cut':w.delete('sel.first','sel.last')
  except tk.TclError:pass
  return 'break'
-for cls in ('Text','TEntry','Entry'):
- for key,action in [('c','<<Copy>>'),('v','<<Paste>>'),('x','<<Cut>>'),('a','all'),('z','undo')]:
-  root.bind_class(cls,'<Command-'+key+'>',lambda e,a=action:edit_key(e,a))
-ttk.Label(frame,text='⌘C  Копировать    ⌘V  Вставить    ⌘X  Вырезать    ⌘A  Выделить всё',font=('Arial',11)).pack(anchor='w',pady=(4,8))
+for modifier in ('Command','Control'):
+ for key,action in [('c','copy'),('v','paste'),('x','cut'),('a','all'),('z','undo')]:
+  for symbol in (key,key.upper()):
+   query.bind('<'+modifier+'-'+symbol+'>',lambda e,a=action:edit_key(e,a))
 bar=ttk.Frame(frame);bar.pack(fill='x',pady=8)
 count=tk.StringVar(value='50');width=tk.StringVar(value='800');height=tk.StringVar(value='450')
 for label,var in [('Количество',count),('Мин. ширина',width),('Мин. высота',height)]:ttk.Label(bar,text=label).pack(side='left');ttk.Entry(bar,textvariable=var,width=7).pack(side='left',padx=6)

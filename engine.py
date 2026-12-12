@@ -154,7 +154,7 @@ def page_images(url):
   if p.urlsplit(src).scheme not in ('http','https') or src in visited:continue
   visited.add(src)
   yield src,url,'Unknown — проверить права',alt or parser.title or 'Без подписи'
-def import_page(url,limit,w,h):
+def import_page(url,limit,w,h,notify=True):
  try:
   for src,link,lic,title in page_images(url):
    if stop.is_set() or len(seen)>=limit:return
@@ -170,4 +170,11 @@ def import_page(url,limit,w,h):
    except (RateLimit,InterruptedError):raise
    except Exception as ex:Q.put(('log',str(ex)))
  except Exception as ex:Q.put(('log',str(ex)))
- finally:Q.put(('done',None))
+ finally:
+  if notify:Q.put(('done',None))
+
+def import_pages(urls,limit,w,h):
+ for url in urls:
+  if stop.is_set() or len(seen)>=limit:break
+  import_page(url,limit,w,h,notify=False)
+ Q.put(('done',None))

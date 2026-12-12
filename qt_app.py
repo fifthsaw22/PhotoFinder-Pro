@@ -17,7 +17,7 @@ class Window(QMainWindow):
   brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:23px;font-weight:700;color:#eaf0ff'); side.addWidget(brand)
   side.addWidget(QLabel('ARCHIVE SEARCH · 0.8.0'))
   self.sources=[]
-  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)')]:
+  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ')]:
    c=QCheckBox(name); c.setChecked(True); c.hide(); self.sources.append((fn,c))
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',600,1920),('Мин. высота',400,1920)]:
@@ -43,7 +43,8 @@ class Window(QMainWindow):
   self.progress=QProgressBar(); main.addWidget(self.progress)
   self.status=QLabel('Готов к поиску'); main.addWidget(self.status)
   self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(220,146)); self.gallery.setGridSize(QSize(245,190)); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview)
-  self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(95); main.addWidget(self.log)
+  self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(95); main.addWidget(self.log); self.log.hide()
+  view=self.menuBar().addMenu('Вид'); logs=QAction('Журнал поиска',self); logs.setCheckable(True); logs.toggled.connect(self.log.setVisible); view.addAction(logs)
   menu=self.menuBar().addMenu('Правка')
   for name,method,key in [('Копировать','copy',QKeySequence.StandardKey.Copy),('Вставить','paste',QKeySequence.StandardKey.Paste),('Вырезать','cut',QKeySequence.StandardKey.Cut),('Выделить всё','selectAll',QKeySequence.StandardKey.SelectAll),('Отменить','undo',QKeySequence.StandardKey.Undo)]:
    act=QAction(name,self); act.setShortcut(QKeySequence(key)); act.triggered.connect(lambda checked=False,m=method:self.edit(m)); menu.addAction(act)
@@ -142,7 +143,7 @@ class Window(QMainWindow):
   self.query.clear(); self.gallery.clear(); self.results.clear(); self.log.clear(); self.last_queries=[]; e.seen.clear(); self.progress.setValue(0); self.status.setText('Готов к поиску'); self.query.setFocus()
  def search(self):
   queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources]
-  if not queries or not sources: QMessageBox.warning(self,'Поиск','Введите запрос и выберите источники.');return
+  if not queries or not sources: QMessageBox.warning(self,'Поиск','Введите поисковый запрос.');return
   lo,hi=[x.value() for x in self.years]
   if lo>hi:QMessageBox.warning(self,'Поиск','Проверьте диапазон лет.');return
   self.last_queries=queries[:]
@@ -155,6 +156,8 @@ class Window(QMainWindow):
    if kind=='image':
     im=val[0].copy(); im.thumbnail((220,146)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])+'\nСовпадение подписи: '+str(e.relevance(val[5],val[4]))+'%'); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}')
    elif kind=='done':
+    items=[self.gallery.takeItem(0) for _ in range(self.gallery.count())]; items.sort(key=lambda i:e.rank_result(self.results[i.data(Qt.ItemDataRole.UserRole)]),reverse=True)
+    for item in items:self.gallery.addItem(item)
     self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.import_button.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}')
    else:self.log.appendPlainText(str(val))
  def preview(self,item):

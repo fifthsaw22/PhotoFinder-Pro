@@ -1,6 +1,6 @@
 import time, json, hashlib, urllib.request, re, os, sys, shutil, tempfile, pathlib, ssl
 BASE='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/'
-VERSION='0.4.3'
+VERSION='0.4.4'
 def read(url):
  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'PhotoFinder-Updater/0.4'}),timeout=20) as r:
   data=r.read(8_000_001)

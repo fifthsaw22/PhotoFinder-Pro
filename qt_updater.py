@@ -1,6 +1,6 @@
 import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pathlib, os
 import certifi
-VERSION='0.5.3'
+VERSION='0.5.4'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
 def fetch(name,ref):
  url=API+name+'?ref='+ref

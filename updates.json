@@ -1,9 +1,9 @@
 {
   "version": "0.4.3",
-  "notes": "Прямое управление буфером обмена, чистое поле поиска.",
-  "commit": "412aaa1621e7bdc29c05c8f8b1c0312c54d233ac",
+  "notes": "Чистое поле поиска, прямые горячие клавиши и проверка обновлений через API GitHub.",
+  "commit": "40a594e7c3e867cc2aa4114c2bcc9b9f479c8f04",
   "files": {
     "app.py": "199716d3639235fb5a34848451407552eca689a2f3b725d806b46520ec9f37ae",
-    "updater.py": "215c97022d49daf78bbe1ec0d9a3062d4f9b436000917f0c6f2170cf27d2cce4"
+    "updater.py": "5cae67cd7199fde4bd01b2652a8eb82483b1167c9fd09639e21a6ea3aa56598d"
   }
 }

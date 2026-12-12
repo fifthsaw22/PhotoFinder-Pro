@@ -47,6 +47,13 @@ def loc(s):
  for a in d.get('results',[]):
   urls=a.get('image_url',[])
   if urls:yield (urls[-1],a.get('id'),a.get('rights_advisory','Unknown'),a.get('title',''))
+def archive(s):
+ d=api('https://archive.org/advancedsearch.php',{'q':'mediatype:image AND ('+s.replace(':',' ')+')','fl[]':'identifier,title,licenseurl','rows':50,'output':'json'})
+ for a in d.get('response',{}).get('docs',[]):
+  ident=a.get('identifier')
+  if not ident:continue
+  ident=p.quote(ident,safe='')
+  yield ('https://archive.org/services/img/'+ident,'https://archive.org/details/'+ident,a.get('licenseurl') or 'Unknown',a.get('title',''))
 def worker(queries,limit,w,h,sources):
  try:
   for idx,s in enumerate(queries):

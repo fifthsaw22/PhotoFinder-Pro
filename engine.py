@@ -90,11 +90,12 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
    for source in sources:
     if source in blocked:continue
     if len(seen)>=quota:break
+    source_quota=min(quota,len(seen)+max(1,(quota-len(seen)+len(sources)-1)//len(sources)))
     try:
      Q.put(('log',f'{source.__name__}: {s}'))
      for url,link,license,title in source(s):
       if stop.is_set() or len(seen)>=limit:return
-      if len(seen)>=quota:break
+      if len(seen)>=source_quota:break
       if not url or p.urlsplit(url).scheme not in ('http','https'):continue
       label=re.sub(r'[_-]+',' ',str(title)).lower()
       if re.search(r'\b(?:кадр из|сериал\w*|кинофильм\w*|постер\w*|нейросеть|ai generated|film still|movie poster|tv series|fan art)\b',label):continue
@@ -178,3 +179,7 @@ def import_pages(urls,limit,w,h):
   if stop.is_set() or len(seen)>=limit:break
   import_page(url,limit,w,h,notify=False)
  Q.put(('done',None))
+
+# Rank metadata matches; a score is not a verified identity or date.
+def rank_result(row):
+ return (relevance(row[5],row[4]), min(row[0].width*row[0].height,2000000))

@@ -1,6 +1,6 @@
 import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pathlib, os
-import certifi
-VERSION='0.5.4'
+import certifi, sys, shutil
+VERSION='0.5.5'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
 def fetch(name,ref):
  url=API+name+'?ref='+ref
@@ -18,7 +18,7 @@ def install(m,notify):
  python=pathlib.Path.home()/'Desktop/PhotoFinder_Qt/.venv/bin/python'
  if not python.is_file():raise RuntimeError('Не найдено окружение сборки PhotoFinder_Qt')
  dest=pathlib.Path.home()/'Applications'; dest.mkdir(exist_ok=True)
- target=dest/('PhotoFinder Pro '+m['version']+'.app')
+ target=dest/('.PhotoFinder-next-'+m['version']+'.app')
  if target.exists():raise RuntimeError('Эта версия уже существует в папке ~/Applications')
  with tempfile.TemporaryDirectory(prefix='photofinder-') as tmp:
   p=pathlib.Path(tmp)
@@ -39,3 +39,31 @@ def install(m,notify):
    import shutil
    shutil.rmtree(staging)
  return str(target)
+
+def activate(candidate):
+ dest=pathlib.Path.home()/'Applications'
+ target=dest/'PhotoFinder Pro.app'
+ backupdir=dest/'.PhotoFinder-backups'
+ backupdir.mkdir(exist_ok=True)
+ backup=backupdir/('PhotoFinder Pro '+VERSION+'-'+str(os.getpid())+'.app')
+ script=r'''
+pid="$1"; candidate="$2"; target="$3"; backup="$4"
+while kill -0 "$pid" 2>/dev/null; do sleep 1; done
+if [ -e "$target" ]; then
+ /bin/mv "$target" "$backup" || exit 1
+fi
+if ! /bin/mv "$candidate" "$target"; then
+ [ ! -e "$backup" ] || /bin/mv "$backup" "$target"
+ exit 1
+fi
+if ! /usr/bin/open -n "$target"; then
+ /bin/mv "$target" "$candidate"
+ if [ -e "$backup" ]; then
+  /bin/mv "$backup" "$target" && /usr/bin/open -n "$target"
+ fi
+ exit 1
+fi
+'''
+ log=pathlib.Path.home()/'Library/Logs/PhotoFinder-activate.log'
+ with log.open('a') as f:
+  subprocess.Popen(['/bin/bash','-c',script,'photofinder',str(os.getpid()),candidate,str(target),str(backup)],stdout=f,stderr=subprocess.STDOUT,start_new_session=True)

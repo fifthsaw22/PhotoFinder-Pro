@@ -11,7 +11,7 @@ import remote_agent as remote
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.8.2'); self.resize(1280,850); self.setMinimumSize(900,600)
+  self.setWindowTitle('PhotoFinder Pro 0.8.3'); self.resize(1280,850); self.setMinimumSize(900,600)
   self.results=[]; self.running=False
   self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
@@ -37,7 +37,7 @@ class Window(QMainWindow):
   self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); settings_box.addWidget(self.update_button)
   for label,fn in [('Открыть проект',self.open_project),('Удалённые фотографии',self.open_remote_folder)]:
    btn=QPushButton(label); btn.clicked.connect(fn); side.addWidget(btn)
-  new_search=QPushButton('＋  Новый поиск'); new_search.clicked.connect(self.clear_search); side.addWidget(new_search)
+  new_search=QPushButton('＋  Новый поиск'); new_search.clicked.connect(self.clear_search); side.insertWidget(2,new_search)
   side.addSpacing(10); side.addWidget(QLabel('История поиска'))
   self.history_list=QListWidget(); self.history_list.setObjectName('history'); self.history_list.setMaximumHeight(210); side.addWidget(self.history_list)
   self.history_list.itemClicked.connect(lambda item:self.query.setPlainText(item.data(Qt.ItemDataRole.UserRole)) if not self.running else None)
@@ -186,7 +186,7 @@ class Window(QMainWindow):
   self.remote_shutdown=threading.Event()
   shutdown=self.remote_shutdown
   def on_job(issue,job):
-   if shutdown.is_set() or not self.remote_enabled or self.remote_job is not None or self.running or self.remote_pending:return False
+   if shutdown.is_set() or not self.remote_enabled or self.remote_job is not None or self.running or self.remote_pending or not self.go.isEnabled():return False
    self.remote_pending=True
    self.remote_events.put(('start',issue,job,shutdown))
    return True
@@ -200,7 +200,7 @@ class Window(QMainWindow):
    if item[0]=='start':
     _,issue,job,shutdown=item
     if shutdown.is_set() or not getattr(self,'remote_enabled',False):continue
-    if self.running or self.remote_job is not None:
+    if self.running or self.remote_job is not None or not self.go.isEnabled():
      self.remote_pending=False;continue
     self.remote_pending=False
     self.remote_job=(issue['number'],job)
@@ -235,6 +235,7 @@ class Window(QMainWindow):
    QMessageBox.warning(self,'Обновление','Сначала завершите поиск.');return
   if self.results and QMessageBox.question(self,'Обновление','Сохраните нужные фотографии перед обновлением. Продолжить?')!=QMessageBox.StandardButton.Yes:return
   self.update_button.setEnabled(False)
+  self.update_button.setText('Проверка обновлений…')
   self.go.setEnabled(False)
   def task():
    try:self.update_events.put(('check',updater.check()))
@@ -243,7 +244,7 @@ class Window(QMainWindow):
  def update_poll(self):
   while not self.update_events.empty():
    kind,val=self.update_events.get()
-   if kind=='status':self.status.setText(val);continue
+   if kind=='status':self.status.setText(val);self.update_button.setText(val);continue
    if kind=='check' and val:
     if QMessageBox.question(self,'Обновление','Доступна версия '+val['version']+'. Собрать и установить обновление?')==QMessageBox.StandardButton.Yes:
      def task(m=val):
@@ -260,6 +261,7 @@ class Window(QMainWindow):
     else:
      self.close(); QApplication.quit(); return
    self.update_button.setEnabled(True)
+   self.update_button.setText('Обновить')
    self.go.setEnabled(True)
  def edit(self,method):
   w=QApplication.focusWidget()

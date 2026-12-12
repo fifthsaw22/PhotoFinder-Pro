@@ -91,9 +91,10 @@ def relevance(query,title):
 def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009):
  try:
   blocked=set()
+  initial=len(seen)
   for idx,s in enumerate(queries):
    if stop.is_set():return
-   quota=(limit*(idx+1)+len(queries)-1)//len(queries)
+   quota=initial+((limit-initial)*(idx+1)+len(queries)-1)//len(queries)
    for source in sources:
     if source in blocked:continue
     if len(seen)>=quota:break

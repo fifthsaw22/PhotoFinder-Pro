@@ -119,15 +119,15 @@ class Window(QMainWindow):
   except Exception as ex:QMessageBox.warning(self,'Отчёт',str(ex))
  def import_link(self):
   if self.running or not self.go.isEnabled():return
-  url,ok=QInputDialog.getText(self,'Импорт фотографий','Ссылка на открытую публикацию:')
+  url,ok=QInputDialog.getMultiLineText(self,'Импорт фотографий','Ссылки на открытые публикации, по одной на строку:')
   if not ok or not url.strip():return
-  url=url.strip()
-  if QUrl(url).scheme() not in ('http','https'):QMessageBox.warning(self,'Импорт','Введите ссылку HTTP/HTTPS');return
+  urls=list(dict.fromkeys(x.strip() for x in url.splitlines() if x.strip()))
+  if any(QUrl(x).scheme() not in ('http','https') for x in urls):QMessageBox.warning(self,'Импорт','Введите ссылку HTTP/HTTPS');return
   n,w,h=[s.value() for s in self.fields]
-  self.last_queries=list(dict.fromkeys(getattr(self,'last_queries',[])+[url]))
+  self.last_queries=list(dict.fromkeys(getattr(self,'last_queries',[])+urls))
   e.stop.clear(); self.running=True; self.go.setEnabled(False); self.clear_button.setEnabled(False); self.import_button.setEnabled(False)
   self.progress.setRange(0,len(self.results)+n); self.progress.setValue(len(self.results))
-  threading.Thread(target=e.import_page,args=(url,len(e.seen)+n,w,h),daemon=True).start()
+  threading.Thread(target=e.import_pages,args=(urls,len(e.seen)+n,w,h),daemon=True).start()
  def research(self):
   queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]
   if not queries:return

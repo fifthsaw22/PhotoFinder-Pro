@@ -69,6 +69,10 @@ class Window(QMainWindow):
    act=QAction(label,self); act.triggered.connect(fn); projects.addAction(act)
   remote_menu=self.menuBar().addMenu('Удалённое управление')
   remote_action=QAction('Подключить GitHub Remote',self); remote_action.triggered.connect(self.enable_remote); remote_menu.addAction(remote_action)
+  self.remote_auto=QCheckBox('Подключаться при запуске'); side.insertWidget(side.count()-1,self.remote_auto)
+  from PySide6.QtCore import QSettings
+  self.preferences=QSettings('PhotoFinder','PhotoFinder Pro'); self.remote_auto.setChecked(self.preferences.value('remote_auto',False,type=bool)); self.remote_auto.toggled.connect(lambda checked:self.preferences.setValue('remote_auto',checked))
+  if self.remote_auto.isChecked(): QTimer.singleShot(500,self.enable_remote)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
  def gallery_mode(self,mode):
   self.gallery.setViewMode(mode); self.gallery.setGridSize(QSize(260,205) if mode==QListWidget.ViewMode.IconMode else QSize()); self.gallery.setIconSize(QSize(240,160) if mode==QListWidget.ViewMode.IconMode else QSize(100,70))
@@ -303,8 +307,9 @@ class Window(QMainWindow):
   area=QScrollArea(); area.setWidgetResizable(True); photo=QLabel(); photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
   buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue())
   photo.setPixmap(pix.scaled(900,540,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)); area.setWidget(photo); layout.addWidget(area,1)
-  info=QLabel('Лицензия: '+str(lic)+' | '+str(im.width)+' × '+str(im.height)); info.setWordWrap(True); layout.addWidget(info)
+  info=QLabel('Запрос: '+str(query)+'\nЛицензия: '+str(lic)+' | '+str(im.width)+' × '+str(im.height)+'\nИсточник: '+str(link or url)); info.setWordWrap(True); layout.addWidget(info)
   button=QPushButton('Открыть источник'); address=str(link or url); button.setEnabled(QUrl(address).scheme() in ('http','https')); button.clicked.connect(lambda:QDesktopServices.openUrl(QUrl(address))); layout.addWidget(button)
+  copy=QPushButton('Копировать ссылку на источник'); copy.clicked.connect(lambda:QApplication.clipboard().setText(address)); layout.addWidget(copy)
   dialog.exec()
  def save(self,all_items):
   rows=self.results if all_items else [self.results[i.data(Qt.ItemDataRole.UserRole)] for i in self.gallery.selectedItems()]

@@ -31,7 +31,7 @@ def parse_job(issue):
         return None
     if not str(issue.get("title","")).startswith("PhotoFinder job: "):
         return None
-    if issue.get("user",{}).get("login") != "fifthsaw22":
+    if (issue.get("user") or {}).get("login") != "fifthsaw22":
         return None
     body = str(issue.get("body") or "")
     if MARKER not in body:return None

@@ -94,7 +94,8 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
     try:
      Q.put(('log',f'{source.__name__}: {s}'))
      from itertools import chain
-     for url,link,license,title in chain.from_iterable(source(q) for q in variants(s)):
+     from itertools import islice
+     for url,link,license,title in islice(chain.from_iterable(source(q) for q in variants(s)),120):
       if stop.is_set() or len(seen)>=limit:return
       if len(seen)>=source_quota:break
       if not url or p.urlsplit(url).scheme not in ('http','https'):continue
@@ -102,7 +103,7 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
       if re.search(r'\b(?:кадр из|сериал\w*|кинофильм\w*|постер\w*|нейросеть|ai generated|film still|movie poster|tv series|fan art)\b',label):continue
       if re.search(r'\b(?:coat of arms|constituencies|flag of|map of|maps|postage stamp|postage stamps|banknote|passport|decree|diagram|heraldry|герб\w*|флаг\w*|карт[аы]|марка|почтовые марки|банкнот\w*|указ\w*|схема)\b',label) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif','.djvu')):continue
       years=[int(y) for y in re.findall(r'\b(?:19\d{2}|20[0-2]\d)\b',label)]
-      if strict and (relevance(s,title)<70 or (years and not any(start_year<=y<=end_year for y in years))):continue
+      if strict and (str(title).startswith('Без подписи') or relevance(s,title)<70 or (years and not any(start_year<=y<=end_year for y in years))):continue
       try:
        data=get(url)
        if len(data)>40*1024*1024:continue
@@ -156,7 +157,9 @@ def page_images(url):
   src=p.urljoin(url,src)
   if p.urlsplit(src).scheme not in ('http','https') or src in visited:continue
   visited.add(src)
-  yield src,url,'Unknown — проверить права',alt or parser.title or 'Без подписи'
+  if re.search(r'(?:^|[/_.-])(?:logo|avatar|icon|sprite|banner|placeholder|favicon)(?:[/_.-]|$)',p.urlsplit(src).path,re.I):continue
+  # Page title is context, not a verified image caption.
+  yield src,url,'Unknown — проверить права',alt.strip() if alt.strip() else 'Без подписи (страница: '+parser.title.strip()+')'
 def import_page(url,limit,w,h,notify=True):
  try:
   for src,link,lic,title in page_images(url):
@@ -184,7 +187,7 @@ def import_pages(urls,limit,w,h):
 
 # Rank metadata matches; a score is not a verified identity or date.
 def rank_result(row):
- return (relevance(row[5],row[4]), min(row[0].width*row[0].height,2000000))
+ return (not str(row[4]).startswith('Без подписи'), relevance(row[5],row[4]), min(row[0].width*row[0].height,2000000))
 
 def news(s):
  from html.parser import HTMLParser

@@ -150,10 +150,27 @@ class Window(QMainWindow):
   ident=item.data(Qt.ItemDataRole.UserRole)
   menu=QMenu(self); rename=menu.addAction('Переименовать'); delete=menu.addAction('Удалить'); action=menu.exec(self.history_list.mapToGlobal(pos))
   if action==rename:
-   if ident!=self.chat_id:
-    self.open_chat(item); return
-   name,ok=QInputDialog.getText(self,'Чат','Название:',text=self.chat_name or '')
-   if ok and name.strip():self.chat_name=name.strip()[:80]; self.persist_chat()
+   if ident==self.chat_id:
+    name,ok=QInputDialog.getText(self,'Чат','Название:',text=self.chat_name or '')
+    if ok and name.strip():self.chat_name=name.strip()[:80]; self.persist_chat()
+   else:
+    import json,os,tempfile
+    path=self.chat_dir/(ident+'.pfp'); tmp=None
+    try:
+     with zipfile.ZipFile(path) as old:
+      data=json.loads(old.read('project.json'))
+      name,ok=QInputDialog.getText(self,'Чат','Название:',text=data.get('name',''))
+      if not ok or not name.strip():return
+      data['name']=name.strip()[:80]
+      fd,tmp=tempfile.mkstemp(dir=self.chat_dir); os.close(fd)
+      with zipfile.ZipFile(tmp,'w') as new:
+       for entry in old.infolist():
+        if entry.filename!='project.json':new.writestr(entry,old.read(entry))
+       new.writestr('project.json',json.dumps(data,ensure_ascii=False))
+     os.replace(tmp,path); tmp=None; self.refresh_history()
+    except Exception as ex:QMessageBox.warning(self,'Чат',str(ex))
+    finally:
+     if tmp and os.path.exists(tmp):os.unlink(tmp)
   elif action==delete and QMessageBox.question(self,'Удалить чат','Удалить чат и его локальную галерею? Экспортированные файлы останутся.')==QMessageBox.StandardButton.Yes:
    try:
     (self.chat_dir/(ident+'.pfp')).unlink()
@@ -391,8 +408,7 @@ class Window(QMainWindow):
   if lo>hi:QMessageBox.warning(self,'Поиск','Проверьте диапазон лет.');return
   if self.running or not self.go.isEnabled():return
   if self.results and not self.persist_chat():return
-  if self.results:self.chat_id=None; self.chat_name=None
-  self.last_queries=queries[:]
+  self.last_queries=list(dict.fromkeys(getattr(self,'last_queries',[])+queries))
   try:
    import json
    history=Path.home()/'Library/Application Support/PhotoFinder Pro'; history.mkdir(parents=True,exist_ok=True)
@@ -400,8 +416,8 @@ class Window(QMainWindow):
    file.write_text(json.dumps([queries]+[x for x in old if x!=queries][:49],ensure_ascii=False),encoding='utf-8')
   except Exception as ex:self.log.appendPlainText(str(ex))
   self.refresh_history()
-  n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True; self.clear_button.setEnabled(False); self.import_button.setEnabled(False)
-  threading.Thread(target=e.worker,args=(queries,n,w,h,sources,self.strict.isChecked(),lo,hi),daemon=True).start()
+  n,w,h=[s.value() for s in self.fields]; self.log.clear(); e.stop.clear(); self.progress.setRange(0,len(self.results)+n); self.progress.setValue(len(self.results)); self.go.setEnabled(False); self.running=True; self.clear_button.setEnabled(False); self.import_button.setEnabled(False)
+  threading.Thread(target=e.worker,args=(queries,len(e.seen)+n,w,h,sources,self.strict.isChecked(),lo,hi),daemon=True).start()
  def poll(self):
   active=self.running or bool(self.results)
   self.welcome.setVisible(not active); self.gallery.setVisible(active)
@@ -447,6 +463,8 @@ class Window(QMainWindow):
    QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}')
   except Exception as ex: QMessageBox.critical(self,'Ошибка',str(ex))
  def closeEvent(self,event):
+  if self.running:
+   QMessageBox.information(self,'PhotoFinder','Остановите поиск и дождитесь сохранения чата.'); event.ignore(); return
   if not self.persist_chat():event.ignore();return
   self.remote_shutdown.set(); e.stop.set()
   if self.awake_process is not None:self.awake_process.terminate()

@@ -78,9 +78,15 @@ def script_queries(text):
     if q not in found:found.append(q)
  return found[:80]
 def relevance(query,title):
- tokens=set(re.findall(r'[а-яёa-z0-9]{3,}',query.lower()))
- words=set(re.findall(r'[а-яёa-z0-9]{3,}',str(title).lower()))
- return round(100*len(tokens & words)/max(1,len(tokens)))
+ def tokens(value):
+  return set(re.findall(r'[а-яa-z0-9]{3,}',str(value).lower().replace('ё','е')))
+ wanted=tokens(query)-{'фото','фотография','архив','архивные','photo','photos','archive'}
+ words=tokens(title)
+ def match(t):
+  if t in words:return True
+  # Conservative Russian inflection matching, not identity verification.
+  return bool(re.fullmatch('[а-я]{5,}',t)) and any(re.fullmatch('[а-я]{5,}',w) and t[:5]==w[:5] and abs(len(t)-len(w))<=3 for w in words)
+ return round(100*sum(match(t) for t in wanted)/max(1,len(wanted)))
 def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009):
  try:
   blocked=set()
@@ -212,13 +218,16 @@ def public_pages(s,domains):
  for item in root.findall('.//item')[:15]:
   link=item.findtext('link',''); host=p.urlsplit(link).hostname or ''
   if not any(host==d or host.endswith('.'+d) for d in domains):continue
-  if relevance(s,item.findtext('title',''))<35:continue
+  if relevance(s,item.findtext('title','')+' '+item.findtext('description',''))<35:continue
   try:
    yield from page_images(link)
   except (RateLimit,InterruptedError):raise
   except Exception as ex:Q.put(('log',str(ex)))
 def vk(s):
  yield from public_pages(s,('vk.com','vk.ru'))
+
+def historical_press(s):
+ yield from public_pages(s,('tass.ru','rg.ru','gazeta.ru','realnoevremya.ru','business-gazeta.ru','kazan.aif.ru','mos.ru'))
 def telegram(s):
  yield from public_pages(s,('t.me',))
 def pastvu(s):

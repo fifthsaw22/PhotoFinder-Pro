@@ -79,7 +79,7 @@ def poll():
  while not Q.empty():
   kind,val=Q.get()
   if kind=='image':
-   results.append(val); thumb=val[0].copy();thumb.thumbnail((120,76)); thumbs.append(ImageTk.PhotoImage(thumb));progress['value']=len(results);tree.insert('', 'end',iid=str(len(results)-1),image=thumbs[-1],values=(val[4],val[3],f'{val[0].width}×{val[0].height}'));status.set(f'Найдено: {len(results)}')
+   results.append(val); thumb=val[0].copy();thumb.thumbnail((150,96)); thumbs.append(ImageTk.PhotoImage(thumb));progress['value']=len(results);tree.insert('', 'end',iid=str(len(results)-1),image=thumbs[-1],values=(val[4],val[3],f'{val[0].width}×{val[0].height}'));status.set(f'Найдено: {len(results)}')
   elif kind in ('status','log'):
    log.insert('end',val+'\n');log.see('end')
    if kind=='status':status.set(val);errors.append(val)
@@ -87,7 +87,7 @@ def poll():
  root.after(150,poll)
 def preview(e=None):
  if not tree.selection():return
- im=results[int(tree.selection()[0])][0].copy();im.thumbnail((440,320));pic.image=ImageTk.PhotoImage(im);pic.config(image=pic.image)
+ im=results[int(tree.selection()[0])][0].copy();im.thumbnail((480,400));pic.image=ImageTk.PhotoImage(im);pic.config(image=pic.image)
 def save():
  if not results:return
  folder=filedialog.askdirectory();
@@ -97,7 +97,7 @@ def save():
   for i,(im,url,link,lic,title,s) in enumerate(results,1):
    name=f'{i:04d}.jpg';im.save(os.path.join(folder,name),quality=94);writer.writerow([name,title,s,link,url,lic])
  messagebox.showinfo('Готово',f'Сохранено {len(results)} фотографий и sources.csv')
-root=tk.Tk();root.title('PhotoFinder Pro 0.4.3');root.geometry('1150x780');root.minsize(850,600);errors=[];thumbs=[]
+root=tk.Tk();root.title('PhotoFinder Pro 0.4.4');root.geometry('1150x780');root.minsize(850,600);errors=[];thumbs=[]
 frame=ttk.Frame(root,padding=22);frame.pack(fill='both',expand=True)
 ttk.Label(frame,text='PhotoFinder Pro',font=('Arial',24,'bold')).pack(anchor='w');ttk.Label(frame,text='Поисковые запросы — каждый с новой строки').pack(anchor='w');query=tk.Text(frame,height=5,undo=True,wrap='word',padx=10,pady=8,font=('Arial',14));query.pack(fill='x');query.focus_set()
 def edit_key(event, action):
@@ -156,4 +156,4 @@ def update_poll():
  root.after(250,update_poll)
 ttk.Button(bar,text='Обновить',command=update_check).pack(side='right');root.after(250,update_poll);root.after(1500,lambda:update_check(True));progress=ttk.Progressbar(frame,mode='determinate');progress.pack(fill='x');status=tk.StringVar(value='Готов к поиску');ttk.Label(frame,textvariable=status,wraplength=950).pack(anchor='w');body=ttk.Frame(frame);body.pack(fill='both',expand=True);tree=ttk.Treeview(body,columns=('title','license','size'),show='tree headings');
 for k,t,w in [('title','Название',260),('license','Лицензия',100),('size','Размер',100)]:tree.heading(k,text=t);tree.column(k,width=w)
-tree.heading('#0',text='Фото');tree.column('#0',width=132,stretch=False);ttk.Style().configure('Treeview',rowheight=82);scroll=ttk.Scrollbar(body,orient='vertical',command=tree.yview);scroll.pack(side='left',fill='y');tree.configure(yscrollcommand=scroll.set);tree.pack(side='left',fill='both',expand=True);pic=ttk.Label(body);pic.pack(side='right');tree.bind('<<TreeviewSelect>>',preview);log=tk.Text(frame,height=9,wrap='word');log.pack(fill='x',pady=8);root.after(150,poll);root.mainloop()
+tree.heading('#0',text='Фото');tree.column('#0',width=162,stretch=False);ttk.Style().configure('Treeview',rowheight=104);scroll=ttk.Scrollbar(body,orient='vertical',command=tree.yview);scroll.pack(side='left',fill='y');tree.configure(yscrollcommand=scroll.set);tree.pack(side='left',fill='both',expand=True);pic=ttk.Label(body);pic.pack(side='right');tree.bind('<<TreeviewSelect>>',preview);log=tk.Text(frame,height=9,wrap='word');log.pack(fill='x',pady=8);root.after(150,poll);root.mainloop()

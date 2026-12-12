@@ -2,7 +2,7 @@ import sys, threading, csv, io, zipfile, xml.etree.ElementTree as ET
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize, QUrl
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction, QDesktopServices
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea)
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox)
 import engine as e
 import qt_updater as updater
 import queue, subprocess
@@ -10,15 +10,15 @@ import queue, subprocess
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.6.0'); self.resize(1150,780)
+  self.setWindowTitle('PhotoFinder Pro 0.7.0'); self.resize(1150,780)
   self.results=[]; self.running=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
-  side.addWidget(QLabel('PhotoFinder Pro 0.6.0'))
+  side.addWidget(QLabel('PhotoFinder Pro 0.7.0'))
   side.addWidget(QLabel('Источники'))
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)')]:
-   c=QCheckBox(name); c.setChecked(fn!=e.archive); side.addWidget(c); self.sources.append((fn,c))
+   c=QCheckBox(name); c.setChecked(fn in (e.commons,e.openverse)); side.addWidget(c); self.sources.append((fn,c))
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',600,1920),('Мин. высота',400,1920)]:
    side.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); side.addWidget(s); self.fields.append(s)
@@ -33,6 +33,7 @@ class Window(QMainWindow):
   scriptbar=QHBoxLayout(); main.addLayout(scriptbar)
   for label,fn in [('Загрузить сценарий',self.load_script),('Извлечь запросы из текста',self.extract_script),('Отчёт по пробелам',self.gaps)]:
    btn=QPushButton(label); btn.clicked.connect(fn); scriptbar.addWidget(btn)
+  research=QPushButton('Бесплатный поиск: VK, Яндекс, СМИ'); research.clicked.connect(self.research); main.addWidget(research)
   bar=QHBoxLayout(); main.addLayout(bar)
   self.go=QPushButton('Начать поиск'); self.go.clicked.connect(self.search); bar.addWidget(self.go)
   stop=QPushButton('Остановить'); stop.clicked.connect(e.stop.set); bar.addWidget(stop)
@@ -114,6 +115,15 @@ class Window(QMainWindow):
    if not n:lines.append('YouGen (проверьте сцену): Историческая реконструкция, '+ ' '.join(q.split()[:7]))
   try:Path(name).write_text('\n'.join(lines),encoding='utf-8')
   except Exception as ex:QMessageBox.warning(self,'Отчёт',str(ex))
+ def research(self):
+  queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]
+  if not queries:return
+  dialog=QDialog(self); dialog.setWindowTitle('Поиск в открытых источниках'); dialog.resize(650,420)
+  layout=QVBoxLayout(dialog); layout.addWidget(QLabel('Выберите запрос. Ссылки открываются в браузере; загрузка вручную.'))
+  combo=QComboBox(); combo.addItems(queries); layout.addWidget(combo)
+  for idx,(name,url) in enumerate(e.browser_links(queries[0])):
+   btn=QPushButton(name); btn.clicked.connect(lambda checked=False,i=idx:QDesktopServices.openUrl(QUrl(e.browser_links(combo.currentText())[i][1]))); layout.addWidget(btn)
+  dialog.exec()
  def search(self):
   queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources if c.isChecked()]
   if not queries or not sources: QMessageBox.warning(self,'Поиск','Введите запрос и выберите источники.');return

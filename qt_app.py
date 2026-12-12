@@ -69,9 +69,13 @@ class Window(QMainWindow):
    act=QAction(label,self); act.triggered.connect(fn); projects.addAction(act)
   remote_menu=self.menuBar().addMenu('Удалённое управление')
   remote_action=QAction('Подключить GitHub Remote',self); remote_action.triggered.connect(self.enable_remote); remote_menu.addAction(remote_action)
+  self.awake_process=None
+  self.awake_toggle=QCheckBox('Не усыплять Mac при удалённом доступе'); side.insertWidget(side.count()-1,self.awake_toggle)
+  self.awake_toggle.toggled.connect(self.sync_awake)
   self.remote_auto=QCheckBox('Подключаться при запуске'); side.insertWidget(side.count()-1,self.remote_auto)
   from PySide6.QtCore import QSettings
   self.preferences=QSettings('PhotoFinder','PhotoFinder Pro'); self.remote_auto.setChecked(self.preferences.value('remote_auto',False,type=bool)); self.remote_auto.toggled.connect(lambda checked:self.preferences.setValue('remote_auto',checked))
+  self.awake_toggle.setChecked(self.preferences.value('remote_awake',False,type=bool)); self.awake_toggle.toggled.connect(lambda checked:self.preferences.setValue('remote_awake',checked))
   if self.remote_auto.isChecked(): QTimer.singleShot(500,self.enable_remote)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
  def gallery_mode(self,mode):
@@ -129,6 +133,13 @@ class Window(QMainWindow):
   if not rows:return
   labels=[' | '.join(x) for x in rows]; value,ok=QInputDialog.getItem(self,'История','Запрос:',labels,0,False)
   if ok:self.query.setPlainText('\n'.join(rows[labels.index(value)]))
+ def sync_awake(self,*args):
+  if self.awake_toggle.isChecked() and getattr(self,'remote_enabled',False):
+   if self.awake_process is None or self.awake_process.poll() is not None:
+    import os
+    self.awake_process=subprocess.Popen(['/usr/bin/caffeinate','-i','-w',str(os.getpid())])
+  elif self.awake_process is not None:
+   self.awake_process.terminate(); self.awake_process=None
  def enable_remote(self):
   token=remote.keychain_token()
   if not token:
@@ -138,6 +149,7 @@ class Window(QMainWindow):
    QMessageBox.information(self,'Удалённое управление','Приём заданий уже включён.')
    return
   self.remote_enabled=True
+  self.sync_awake()
   self.remote_shutdown.clear()
   def on_job(issue,job):
    if self.remote_job is not None or self.running or self.remote_pending:return False
@@ -328,7 +340,9 @@ class Window(QMainWindow):
    QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}')
   except Exception as ex: QMessageBox.critical(self,'Ошибка',str(ex))
  def closeEvent(self,event):
-  self.remote_shutdown.set(); e.stop.set(); event.accept()
+  self.remote_shutdown.set(); e.stop.set()
+  if self.awake_process is not None:self.awake_process.terminate()
+  event.accept()
 
 def main():
  app=QApplication(sys.argv); app.setApplicationName('PhotoFinder Pro'); app.setStyle('Fusion')

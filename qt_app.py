@@ -37,6 +37,10 @@ class Window(QMainWindow):
   self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); side.addWidget(self.update_button)
   for label,fn in [('История поиска',self.history),('Открыть проект',self.open_project),('Сохранить проект',self.save_project),('Удалённые фотографии',self.open_remote_folder)]:
    btn=QPushButton(label); btn.clicked.connect(fn); side.addWidget(btn)
+  new_search=QPushButton('＋  Новый поиск'); new_search.clicked.connect(self.clear_search); side.insertWidget(2,new_search)
+  side.addSpacing(10); side.addWidget(QLabel('История поиска'))
+  self.history_list=QListWidget(); self.history_list.setObjectName('history'); self.history_list.setMaximumHeight(210); side.addWidget(self.history_list)
+  self.history_list.itemClicked.connect(lambda item:self.query.setPlainText(item.data(Qt.ItemDataRole.UserRole)) if not self.running else None)
   side.addStretch()
   workspace=QWidget(); layout.addWidget(workspace,1); main=QVBoxLayout(workspace); main.setContentsMargins(26,18,26,18); main.setSpacing(10)
   self.query=QPlainTextEdit(); self.query.setPlaceholderText('Какие фотографии найти? Каждый запрос с новой строки'); self.query.setMaximumHeight(90)
@@ -78,7 +82,16 @@ class Window(QMainWindow):
   self.preferences=QSettings('PhotoFinder','PhotoFinder Pro'); self.remote_auto.setChecked(self.preferences.value('remote_auto',False,type=bool)); self.remote_auto.toggled.connect(lambda checked:self.preferences.setValue('remote_auto',checked))
   self.awake_toggle.setChecked(self.preferences.value('remote_awake',False,type=bool)); self.awake_toggle.toggled.connect(lambda checked:self.preferences.setValue('remote_awake',checked))
   if self.remote_auto.isChecked(): QTimer.singleShot(500,self.enable_remote)
-  self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
+  self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus(); self.refresh_history()
+ def refresh_history(self):
+  import json
+  self.history_list.clear()
+  try:
+   path=Path.home()/'Library/Application Support/PhotoFinder Pro/history.json'
+   for queries in json.loads(path.read_text(encoding='utf-8'))[:15]:
+    if not isinstance(queries,list) or not queries:continue
+    item=QListWidgetItem(str(queries[0])[:36]); item.setData(Qt.ItemDataRole.UserRole,'\n'.join(queries)); self.history_list.addItem(item)
+  except (OSError,ValueError,TypeError):pass
  def gallery_mode(self,mode):
   self.gallery.setViewMode(mode); self.gallery.setGridSize(QSize(260,205) if mode==QListWidget.ViewMode.IconMode else QSize()); self.gallery.setIconSize(QSize(240,160) if mode==QListWidget.ViewMode.IconMode else QSize(100,70))
  def open_remote_folder(self):
@@ -300,6 +313,7 @@ class Window(QMainWindow):
    file=history/'history.json'; old=json.loads(file.read_text()) if file.exists() else []
    file.write_text(json.dumps([queries]+[x for x in old if x!=queries][:49],ensure_ascii=False),encoding='utf-8')
   except Exception as ex:self.log.appendPlainText(str(ex))
+  self.refresh_history()
   n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True; self.clear_button.setEnabled(False); self.import_button.setEnabled(False)
   threading.Thread(target=e.worker,args=(queries,n,w,h,sources,self.strict.isChecked(),lo,hi),daemon=True).start()
  def poll(self):
@@ -347,6 +361,6 @@ class Window(QMainWindow):
 
 def main():
  app=QApplication(sys.argv); app.setApplicationName('PhotoFinder Pro'); app.setStyle('Fusion')
- app.setStyleSheet('QWidget {background:#212121;color:#ececec;font-size:13px;} QWidget#sidebar {background:#171717;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#303030;border:1px solid #414141;border-radius:18px;} QWidget#composer QPlainTextEdit {background:#303030;border:0;} QPlainTextEdit,QSpinBox {background:#292929;border:1px solid #444;border-radius:9px;padding:8px;} QListWidget {background:#212121;border:0;} QPushButton {background:transparent;border:0;border-radius:8px;padding:9px;} QPushButton:hover,QPushButton:checked {background:#383838;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#ededed;color:#171717;font-weight:700;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#424242;border-radius:8px;} QProgressBar {border:0;background:#303030;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#a3a3a3;border-radius:4px;}')
+ app.setStyleSheet('QWidget {background:#212121;color:#ececec;font-size:13px;} QWidget#sidebar {background:#171717;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#303030;border:1px solid #414141;border-radius:18px;} QWidget#composer QPlainTextEdit {background:#303030;border:0;} QPlainTextEdit,QSpinBox {background:#292929;border:1px solid #444;border-radius:9px;padding:8px;} QListWidget {background:#212121;border:0;} QPushButton {background:transparent;border:0;border-radius:8px;padding:9px;} QPushButton:hover,QPushButton:checked {background:#383838;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#ededed;color:#171717;font-weight:700;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#424242;border-radius:8px;} QListWidget#history {background:#171717;} QListWidget#history::item {padding:7px;border-radius:6px;} QListWidget#history::item:hover {background:#303030;} QProgressBar {border:0;background:#303030;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#a3a3a3;border-radius:4px;}')
  w=Window(); w.show(); sys.exit(app.exec())
 if __name__=='__main__':main()

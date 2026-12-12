@@ -114,3 +114,44 @@ def browser_links(q):
  q=contextual(q)
  enc=lambda x:p.quote_plus(x)
  return [('Яндекс Картинки','https://yandex.ru/images/search?text='+enc(q)),('Google Images','https://www.google.com/search?tbm=isch&q='+enc(q)),('VK — публичные публикации','https://www.google.com/search?q='+enc(q+' site:vk.com')),('Telegram — публичные публикации','https://www.google.com/search?q='+enc(q+' site:t.me')),('СМИ','https://www.google.com/search?q='+enc(q+' (site:kommersant.ru OR site:lenta.ru OR site:aif.ru)')),('PastVu','https://www.google.com/search?q='+enc(q+' site:pastvu.com'))]
+
+def page_images(url):
+ from html.parser import HTMLParser
+ if p.urlsplit(url).scheme not in ('http','https'):raise ValueError('Нужна ссылка HTTP/HTTPS')
+ class Parser(HTMLParser):
+  def __init__(self):
+   super().__init__(); self.images=[]; self.title=''; self.in_title=False
+  def handle_starttag(self,tag,attrs):
+   a=dict(attrs)
+   if tag=='title':self.in_title=True
+   if tag=='meta' and a.get('property','') in ('og:image','og:image:url'):
+    self.images.append((a.get('content',''),''))
+   if tag=='img':self.images.append((a.get('data-src') or a.get('src',''),a.get('alt','')))
+  def handle_endtag(self,tag):
+   if tag=='title':self.in_title=False
+  def handle_data(self,data):
+   if self.in_title:self.title+=data
+ parser=Parser(); parser.feed(get(url).decode('utf-8',errors='replace'))
+ visited=set()
+ for src,alt in parser.images:
+  src=p.urljoin(url,src)
+  if p.urlsplit(src).scheme not in ('http','https') or src in visited:continue
+  visited.add(src)
+  yield src,url,'Unknown — проверить права',alt or parser.title or 'Без подписи'
+def import_page(url,limit,w,h):
+ try:
+  for src,link,lic,title in page_images(url):
+   if stop.is_set() or len(seen)>=limit:return
+   try:
+    data=get(src)
+    if len(data)>40*1024*1024:continue
+    im=Image.open(io.BytesIO(data)).convert('RGB'); im.thumbnail((1920,1920))
+    if im.width<w or im.height<h:continue
+    px=list(im.resize((9,8)).convert('L').getdata())
+    key=sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8))
+    if any((key^k).bit_count()<=4 for k in seen):continue
+    seen.add(key); Q.put(('image',(im,src,link,lic,title,url)))
+   except (RateLimit,InterruptedError):raise
+   except Exception as ex:Q.put(('log',str(ex)))
+ except Exception as ex:Q.put(('log',str(ex)))
+ finally:Q.put(('done',None))

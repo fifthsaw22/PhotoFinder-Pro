@@ -54,7 +54,27 @@ def archive(s):
   if not ident:continue
   ident=p.quote(ident,safe='')
   yield ('https://archive.org/services/img/'+ident,'https://archive.org/details/'+ident,a.get('licenseurl') or 'Unknown',a.get('title',''))
-def worker(queries,limit,w,h,sources):
+def script_queries(text):
+ # Extract literal names and dated context; never invent identities.
+ found=[]
+ for sentence in re.split(r'[\n.!?]+',text):
+  names=re.findall(r'\b[А-ЯЁ][а-яё]{2,}(?:\s+[А-ЯЁ][а-яё]{2,}){1,2}\b',sentence)
+  groups=re.findall(r'«([^»]{3,60})»',sentence)
+  years=re.findall(r'\b(?:19[7-9]\d|200\d)\b',sentence)
+  for name in names+groups:
+   q=name.strip()
+   if q not in found:found.append(q)
+  if years and not names and not groups:
+   words=re.findall(r'[А-Яа-яЁё]{4,}',sentence)
+   if words:
+    q=' '.join(words[:5]+years[:1])
+    if q not in found:found.append(q)
+ return found[:80]
+def relevance(query,title):
+ tokens=set(re.findall(r'[а-яёa-z0-9]{3,}',query.lower()))
+ words=set(re.findall(r'[а-яёa-z0-9]{3,}',str(title).lower()))
+ return round(100*len(tokens & words)/max(1,len(tokens)))
+def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009):
  try:
   for idx,s in enumerate(queries):
    quota=(limit*(idx+1)+len(queries)-1)//len(queries)
@@ -69,6 +89,8 @@ def worker(queries,limit,w,h,sources):
       label=re.sub(r'[_-]+',' ',str(title)).lower()
       if re.search(r'\b(?:кадр из|сериал\w*|кинофильм\w*|постер\w*|нейросеть|ai generated|film still|movie poster|tv series|fan art)\b',label):continue
       if re.search(r'\b(?:coat of arms|constituencies|flag of|map of|maps|postage stamp|postage stamps|banknote|passport|decree|diagram|heraldry|герб\w*|флаг\w*|карт[аы]|марка|почтовые марки|банкнот\w*|указ\w*|схема)\b',label) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif','.djvu')):continue
+      years=[int(y) for y in re.findall(r'\\b(?:19\\d{2}|20[0-2]\\d)\\b',label)]
+      if strict and (relevance(s,title)<35 or (years and not any(start_year<=y<=end_year for y in years))):continue
       try:
        data=get(url)
        if len(data)>40*1024*1024:continue

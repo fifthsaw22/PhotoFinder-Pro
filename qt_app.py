@@ -20,7 +20,7 @@ class Window(QMainWindow):
   side.addWidget(QLabel('Архивный поиск'))
   side.addSpacing(12)
   self.sources=[]
-  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ'),(e.historical_press,'Региональные СМИ'),(e.vk,'VK'),(e.telegram,'Telegram'),(e.pastvu,'PastVu')]:
+  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ'),(e.historical_press,'Региональные СМИ'),(e.vk,'VK'),(e.telegram,'Telegram'),(e.pastvu,'PastVu'),(e.social_archives,'OK / Дзен')]:
    c=QCheckBox(name); c.setChecked(True); c.hide(); self.sources.append((fn,c))
   settings=QWidget(); settings_layout=QVBoxLayout(settings); settings_layout.setContentsMargins(0,0,0,0); settings_layout.setSpacing(7)
   self.settings_dialog=QDialog(self); self.settings_dialog.setWindowTitle('Настройки PhotoFinder'); self.settings_dialog.resize(420,480); settings_box=QVBoxLayout(self.settings_dialog); settings_box.addWidget(settings)

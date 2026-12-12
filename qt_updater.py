@@ -1,6 +1,6 @@
 import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pathlib, os
 import certifi, sys, shutil, urllib.error
-VERSION='0.7.0'
+VERSION='0.8.0'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
 RAW='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/'
 def fetch(name,ref):
@@ -9,7 +9,12 @@ def fetch(name,ref):
  with urllib.request.urlopen(req,timeout=60,context=ssl.create_default_context(cafile=certifi.where())) as r:
   return r.read()
 def check():
- m=json.loads(fetch('qt-updates.json','qt-macos'))
+ env=dict(os.environ,GIT_TERMINAL_PROMPT='0')
+ try:
+  ref=subprocess.check_output(['/usr/bin/git','ls-remote','https://github.com/fifthsaw22/PhotoFinder-Pro.git','refs/heads/qt-macos'],env=env,timeout=25,text=True,stderr=subprocess.DEVNULL).split()[0]
+  if not re.fullmatch(r'[a-f0-9]{40}',ref):raise ValueError('Некорректный ref')
+ except Exception as ex:raise RuntimeError('Не удалось проверить актуальную версию через Git. Повторите позже.') from ex
+ m=json.loads(fetch('qt-updates.json',ref))
  if not re.fullmatch(r'\d+\.\d+\.\d+',m['version']) or not re.fullmatch(r'[a-f0-9]{40}',m['commit']):raise ValueError('Некорректное обновление')
  return m if tuple(map(int,m['version'].split('.')))>tuple(map(int,VERSION.split('.'))) else None
 def install(m,notify):

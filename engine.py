@@ -6,6 +6,7 @@ from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
 from collections import defaultdict
 last_request=defaultdict(float)
+api_cache={}
 class RateLimit(Exception): pass
 Q=queue.Queue(); results=[]; seen=set(); stop=threading.Event()
 def get(url):
@@ -28,8 +29,13 @@ def get(url):
    Q.put(('log',f'{host}: HTTP {e.code}, ожидание {wait:.0f} сек.'))
    if stop.wait(wait):raise InterruptedError('Остановлено')
 def api(base,params):
- d=json.loads(get(base+'?'+p.urlencode(params)))
+ url=base+'?'+p.urlencode(params)
+ cached=api_cache.get(url)
+ if cached and time.monotonic()-cached[0]<1800:return cached[1]
+ d=json.loads(get(url))
  if 'error' in d:raise RuntimeError(str(d['error']))
+ if len(api_cache)>=512:api_cache.pop(next(iter(api_cache)))
+ api_cache[url]=(time.monotonic(),d)
  return d
 def commons(s):
  d=api('https://commons.wikimedia.org/w/api.php',dict(action='query',generator='search',gsrsearch=contextual(s),gsrnamespace=6,gsrlimit=50,prop='imageinfo',iiprop='url|extmetadata|size|mime',iiurlwidth=1920,format='json'))
@@ -61,6 +67,7 @@ def script_queries(text):
   names=re.findall(r'\b[А-ЯЁ][а-яё]{2,}(?:\s+[А-ЯЁ][а-яё]{2,}){1,2}\b',sentence)
   groups=re.findall(r'«([^»]{3,60})»',sentence)
   years=re.findall(r'\b(?:19[7-9]\d|200\d)\b',sentence)
+  groups+=re.findall(r'\b[А-ЯЁ][а-яё]+(?:ская|ское|ские)\s+ОПГ\b',sentence)
   for name in names+groups:
    q=name.strip()
    if q not in found:found.append(q)
@@ -76,9 +83,12 @@ def relevance(query,title):
  return round(100*len(tokens & words)/max(1,len(tokens)))
 def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009):
  try:
+  blocked=set()
   for idx,s in enumerate(queries):
+   if stop.is_set():return
    quota=(limit*(idx+1)+len(queries)-1)//len(queries)
    for source in sources:
+    if source in blocked:continue
     if len(seen)>=quota:break
     try:
      Q.put(('log',f'{source.__name__}: {s}'))
@@ -89,7 +99,7 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
       label=re.sub(r'[_-]+',' ',str(title)).lower()
       if re.search(r'\b(?:кадр из|сериал\w*|кинофильм\w*|постер\w*|нейросеть|ai generated|film still|movie poster|tv series|fan art)\b',label):continue
       if re.search(r'\b(?:coat of arms|constituencies|flag of|map of|maps|postage stamp|postage stamps|banknote|passport|decree|diagram|heraldry|герб\w*|флаг\w*|карт[аы]|марка|почтовые марки|банкнот\w*|указ\w*|схема)\b',label) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif','.djvu')):continue
-      years=[int(y) for y in re.findall(r'\\b(?:19\\d{2}|20[0-2]\\d)\\b',label)]
+      years=[int(y) for y in re.findall(r'\b(?:19\d{2}|20[0-2]\d)\b',label)]
       if strict and (relevance(s,title)<70 or (years and not any(start_year<=y<=end_year for y in years))):continue
       try:
        data=get(url)
@@ -103,6 +113,12 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
        seen.add(key);Q.put(('image',(im,url,link,license,title,s)))
       except (RateLimit,InterruptedError):raise
       except Exception as e:Q.put(('log',f'Ошибка загрузки {title}: {e}'));continue
+    except InterruptedError:return
+    except RateLimit as ex:
+     blocked.add(source); Q.put(('log',str(ex)))
+    except urllib.error.HTTPError as ex:
+     if ex.code in (401,403,429):blocked.add(source)
+     Q.put(('log',source.__name__+': '+str(ex)))
     except Exception as e:Q.put(('status',source.__name__+': '+str(e)))
  finally:Q.put(('done',None))
 

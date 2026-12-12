@@ -4,11 +4,13 @@ from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView)
 import engine as e
+import qt_updater as updater
+import queue, subprocess
 
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.5.0'); self.resize(1150,780)
+  self.setWindowTitle('PhotoFinder Pro 0.5.1'); self.resize(1150,780)
   self.results=[]; self.running=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
@@ -20,6 +22,7 @@ class Window(QMainWindow):
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',800,1920),('Мин. высота',450,1920)]:
    side.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); side.addWidget(s); self.fields.append(s)
+  self.update_events=queue.Queue(); self.update_button=QPushButton('Обновить'); self.update_button.clicked.connect(self.check_update); side.addWidget(self.update_button)
   side.addStretch()
   main=QVBoxLayout(); layout.addLayout(main,4)
   self.query=QPlainTextEdit(); self.query.setPlaceholderText('Введите поисковые запросы — каждый с новой строки'); self.query.setMaximumHeight(120); main.addWidget(self.query)
@@ -36,6 +39,28 @@ class Window(QMainWindow):
   for name,method,key in [('Копировать','copy',QKeySequence.StandardKey.Copy),('Вставить','paste',QKeySequence.StandardKey.Paste),('Вырезать','cut',QKeySequence.StandardKey.Cut),('Выделить всё','selectAll',QKeySequence.StandardKey.SelectAll),('Отменить','undo',QKeySequence.StandardKey.Undo)]:
    act=QAction(name,self); act.setShortcut(QKeySequence(key)); act.triggered.connect(lambda checked=False,m=method:self.edit(m)); menu.addAction(act)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
+ def check_update(self):
+  self.update_button.setEnabled(False)
+  def task():
+   try:self.update_events.put(('check',updater.check()))
+   except Exception as ex:self.update_events.put(('error',str(ex)))
+  threading.Thread(target=task,daemon=True).start()
+ def update_poll(self):
+  while not self.update_events.empty():
+   kind,val=self.update_events.get()
+   if kind=='status':self.status.setText(val);continue
+   if kind=='check' and val:
+    if QMessageBox.question(self,'Обновление','Доступна версия '+val['version']+'. Собрать и установить отдельно?')==QMessageBox.StandardButton.Yes:
+     def task(m=val):
+      try:self.update_events.put(('ready',updater.install(m,lambda msg:self.update_events.put(('status',msg)))))
+      except Exception as ex:self.update_events.put(('error',str(ex)))
+     threading.Thread(target=task,daemon=True).start();continue
+   elif kind=='check':QMessageBox.information(self,'Обновление','Установлена последняя версия.')
+   elif kind=='error':QMessageBox.warning(self,'Обновление',val+'\nСтарая версия сохранена.')
+   elif kind=='ready':
+    QMessageBox.information(self,'Обновление','Новая версия установлена отдельно. Старая версия сохранена.')
+    subprocess.Popen(['/usr/bin/open','-n',val])
+   self.update_button.setEnabled(True)
  def edit(self,method):
   w=QApplication.focusWidget()
   if w and hasattr(w,method):getattr(w,method)()
@@ -45,6 +70,7 @@ class Window(QMainWindow):
   n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True
   threading.Thread(target=e.worker,args=(queries,n,w,h,sources),daemon=True).start()
  def poll(self):
+  self.update_poll()
   while not e.Q.empty():
    kind,val=e.Q.get()
    if kind=='image':

@@ -39,6 +39,7 @@ class Window(QMainWindow):
   stop=QPushButton('Остановить'); stop.clicked.connect(e.stop.set); bar.addWidget(stop)
   save=QPushButton('Скачать выбранные'); save.clicked.connect(lambda:self.save(False)); bar.addWidget(save)
   allsave=QPushButton('Скачать все'); allsave.clicked.connect(lambda:self.save(True)); bar.addWidget(allsave)
+  self.clear_button=QPushButton('Очистить поиск'); self.clear_button.clicked.connect(self.clear_search); bar.addWidget(self.clear_button)
   self.progress=QProgressBar(); main.addWidget(self.progress)
   self.status=QLabel('Готов к поиску'); main.addWidget(self.status)
   self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(180,120)); self.gallery.setGridSize(QSize(205,165)); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview)
@@ -124,13 +125,17 @@ class Window(QMainWindow):
   for idx,(name,url) in enumerate(e.browser_links(queries[0])):
    btn=QPushButton(name); btn.clicked.connect(lambda checked=False,i=idx:QDesktopServices.openUrl(QUrl(e.browser_links(combo.currentText())[i][1]))); layout.addWidget(btn)
   dialog.exec()
+ def clear_search(self):
+  if self.running:return
+  if self.results and QMessageBox.question(self,'Очистить поиск','Удалить запросы и результаты из окна? Скачанные файлы сохранятся.')!=QMessageBox.StandardButton.Yes:return
+  self.query.clear(); self.gallery.clear(); self.results.clear(); self.log.clear(); self.last_queries=[]; e.seen.clear(); self.progress.setValue(0); self.status.setText('Готов к поиску'); self.query.setFocus()
  def search(self):
   queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources if c.isChecked()]
   if not queries or not sources: QMessageBox.warning(self,'Поиск','Введите запрос и выберите источники.');return
   lo,hi=[x.value() for x in self.years]
   if lo>hi:QMessageBox.warning(self,'Поиск','Проверьте диапазон лет.');return
   self.last_queries=queries[:]
-  n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True
+  n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True; self.clear_button.setEnabled(False)
   threading.Thread(target=e.worker,args=(queries,n,w,h,sources,self.strict.isChecked(),lo,hi),daemon=True).start()
  def poll(self):
   self.update_poll()
@@ -139,7 +144,7 @@ class Window(QMainWindow):
    if kind=='image':
     im=val[0].copy(); im.thumbnail((180,120)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])+'\nСовпадение подписи: '+str(e.relevance(val[5],val[4]))+'%'); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}')
    elif kind=='done':
-    self.running=False; self.go.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}')
+    self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}')
    else:self.log.appendPlainText(str(val))
  def preview(self,item):
   im,url,link,lic,title,query=self.results[item.data(Qt.ItemDataRole.UserRole)]

@@ -10,7 +10,9 @@ def version(v):
  if not re.fullmatch(r'\d+\.\d+\.\d+',v): raise ValueError('Некорректная версия')
  return tuple(map(int,v.split('.')))
 def check():
- m=json.loads(read(BASE+'main/updates.json?t='+str(time.time_ns())))
+ import base64
+ response=json.loads(read('https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/updates.json'))
+ m=json.loads(base64.b64decode(response['content']))
  return m if version(m['version'])>version(VERSION) else None
 def install(m):
  ref=m['commit']; files=m['files']

@@ -16,10 +16,9 @@ class Window(QMainWindow):
   side=QVBoxLayout(); layout.addLayout(side,1)
   brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:23px;font-weight:700;color:#eaf0ff'); side.addWidget(brand)
   side.addWidget(QLabel('ARCHIVE SEARCH · 0.8.0'))
-  side.addWidget(QLabel('Автоматические источники'))
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)')]:
-   c=QCheckBox(name); c.setChecked(True); side.addWidget(c); self.sources.append((fn,c))
+   c=QCheckBox(name); c.setChecked(True); c.hide(); self.sources.append((fn,c))
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',600,1920),('Мин. высота',400,1920)]:
    side.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); side.addWidget(s); self.fields.append(s)
@@ -34,7 +33,6 @@ class Window(QMainWindow):
   scriptbar=QHBoxLayout(); main.addLayout(scriptbar)
   for label,fn in [('Загрузить сценарий',self.load_script),('Извлечь запросы из текста',self.extract_script),('Отчёт по пробелам',self.gaps)]:
    btn=QPushButton(label); btn.clicked.connect(fn); scriptbar.addWidget(btn)
-  research=QPushButton('Бесплатный поиск: VK, Яндекс, СМИ'); research.clicked.connect(self.research); main.addWidget(research)
   self.import_button=QPushButton('Импорт фото по ссылке'); self.import_button.clicked.connect(self.import_link); main.addWidget(self.import_button)
   bar=QHBoxLayout(); main.addLayout(bar)
   self.go=QPushButton('Найти фотографии'); self.go.setObjectName('primary'); self.go.clicked.connect(self.search); bar.addWidget(self.go)
@@ -143,7 +141,7 @@ class Window(QMainWindow):
   if self.results and QMessageBox.question(self,'Очистить поиск','Удалить запросы и результаты из окна? Скачанные файлы сохранятся.')!=QMessageBox.StandardButton.Yes:return
   self.query.clear(); self.gallery.clear(); self.results.clear(); self.log.clear(); self.last_queries=[]; e.seen.clear(); self.progress.setValue(0); self.status.setText('Готов к поиску'); self.query.setFocus()
  def search(self):
-  queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources if c.isChecked()]
+  queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources]
   if not queries or not sources: QMessageBox.warning(self,'Поиск','Введите запрос и выберите источники.');return
   lo,hi=[x.value() for x in self.years]
   if lo>hi:QMessageBox.warning(self,'Поиск','Проверьте диапазон лет.');return

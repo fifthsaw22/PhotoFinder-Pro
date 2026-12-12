@@ -93,7 +93,8 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
     source_quota=min(quota,len(seen)+max(1,(quota-len(seen)+len(sources)-sources.index(source)-1)//(len(sources)-sources.index(source))))
     try:
      Q.put(('log',f'{source.__name__}: {s}'))
-     for url,link,license,title in source(s):
+     from itertools import chain
+     for url,link,license,title in chain.from_iterable(source(q) for q in variants(s)):
       if stop.is_set() or len(seen)>=limit:return
       if len(seen)>=source_quota:break
       if not url or p.urlsplit(url).scheme not in ('http','https'):continue
@@ -200,3 +201,24 @@ def news(s):
     yield src,page,lic,caption
   except (RateLimit,InterruptedError):raise
   except Exception as ex:Q.put(('log',str(ex)))
+
+def public_pages(s,domains):
+ import xml.etree.ElementTree as ET
+ q=contextual(s)+' ('+' OR '.join('site:'+d for d in domains)+')'
+ root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss'})))
+ for item in root.findall('.//item')[:15]:
+  link=item.findtext('link',''); host=p.urlsplit(link).hostname or ''
+  if not any(host==d or host.endswith('.'+d) for d in domains):continue
+  if relevance(s,item.findtext('title',''))<35:continue
+  try:
+   yield from page_images(link)
+  except (RateLimit,InterruptedError):raise
+  except Exception as ex:Q.put(('log',str(ex)))
+def vk(s):
+ yield from public_pages(s,('vk.com','vk.ru'))
+def telegram(s):
+ yield from public_pages(s,('t.me',))
+def pastvu(s):
+ yield from public_pages(s,('pastvu.com',))
+def variants(s):
+ return list(dict.fromkeys([contextual(s),s]))

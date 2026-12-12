@@ -6,12 +6,14 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBo
 import engine as e
 import qt_updater as updater
 import queue, subprocess
+import remote_agent as remote
 
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
   self.setWindowTitle('PhotoFinder Pro 0.8.0'); self.resize(1280,850)
   self.results=[]; self.running=False
+  self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base)
   side=QVBoxLayout(); layout.addLayout(side,1)
   brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:23px;font-weight:700;color:#eaf0ff'); side.addWidget(brand)
@@ -52,6 +54,8 @@ class Window(QMainWindow):
   projects=self.menuBar().addMenu('Проект')
   for label,fn in [('Сохранить проект',self.save_project),('Открыть проект',self.open_project)]:
    act=QAction(label,self); act.triggered.connect(fn); projects.addAction(act)
+  remote_menu=self.menuBar().addMenu('Удалённое управление')
+  remote_action=QAction('Подключить GitHub Remote',self); remote_action.triggered.connect(self.enable_remote); remote_menu.addAction(remote_action)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus()
  def save_project(self):
   if self.running:return
@@ -104,6 +108,56 @@ class Window(QMainWindow):
   if not rows:return
   labels=[' | '.join(x) for x in rows]; value,ok=QInputDialog.getItem(self,'История','Запрос:',labels,0,False)
   if ok:self.query.setPlainText('\n'.join(rows[labels.index(value)]))
+ def enable_remote(self):
+  token=remote.keychain_token()
+  if not token:
+   QMessageBox.information(self,'Удалённое управление','Сначала добавь токен GitHub в Связку ключей macOS. Нужен fine-grained token только для PhotoFinder-Remote: Issues Read/Write, Metadata Read. Пароль и токен сюда вводить не нужно.')
+   return
+  if getattr(self,'remote_enabled',False):
+   QMessageBox.information(self,'Удалённое управление','Приём заданий уже включён.')
+   return
+  self.remote_enabled=True
+  self.remote_shutdown.clear()
+  def on_job(issue,job):
+   if self.remote_job is not None or self.running:return False
+   self.remote_events.put(('start',issue,job))
+   return True
+  threading.Thread(target=remote.run_loop,args=(on_job,lambda m:self.remote_events.put(('notice',m)),self.remote_shutdown),daemon=True).start()
+  self.status.setText('Удалённое управление включено')
+ def remote_poll(self):
+  while not self.remote_events.empty():
+   item=self.remote_events.get()
+   if item[0]=='notice':self.log.appendPlainText(item[1]);continue
+   if item[0]=='start':
+    _,issue,job=item
+    if self.running or self.remote_job is not None:continue
+    self.remote_job=(issue['number'],job)
+    self.query.setPlainText('\\n'.join(job['queries']))
+    self.fields[0].setValue(job['limit']); self.fields[1].setValue(job['min_width']); self.fields[2].setValue(job['min_height'])
+    self.strict.setChecked(job['strict']); self.years[0].setValue(job['year_from']); self.years[1].setValue(job['year_to'])
+    self.search()
+ def remote_complete(self):
+  if self.remote_job is None:return
+  number,job=self.remote_job
+  self.remote_job=None
+  rows=list(self.results)
+  def task():
+   try:
+    import json
+    from datetime import datetime
+    dest=Path.home()/'Pictures'/'PhotoFinder Remote'/('job-'+str(number))
+    dest.mkdir(parents=True,exist_ok=True)
+    with (dest/'sources.csv').open('w',encoding='utf-8-sig',newline='') as f:
+     writer=csv.writer(f); writer.writerow(['File','Title','Query','Source','Image URL','License'])
+     for i,(im,url,link,lic,title,q) in enumerate(rows,1):
+      name=f'{i:04d}.jpg'; im.save(dest/name,quality=94); writer.writerow([name,title,q,link,url,lic])
+    token=remote.keychain_token()
+    if token:
+     remote.post_comment(token,number,'PhotoFinder: поиск завершён. Найдено фотографий: '+str(len(rows))+'. Сохранено локально: ~/Pictures/PhotoFinder Remote/job-'+str(number)+'. Проверь подлинность и права использования перед публикацией.')
+     remote.close_issue(token,number)
+   except Exception as ex:
+    self.remote_events.put(('notice','Не удалось сохранить удалённое задание: '+str(ex)))
+  threading.Thread(target=task,daemon=True).start()
  def check_update(self):
   if self.running:
    QMessageBox.warning(self,'Обновление','Сначала завершите поиск.');return
@@ -211,7 +265,7 @@ class Window(QMainWindow):
   n,w,h=[s.value() for s in self.fields]; self.results.clear(); self.gallery.clear(); self.log.clear(); e.seen.clear(); e.stop.clear(); self.progress.setRange(0,n); self.progress.setValue(0); self.go.setEnabled(False); self.running=True; self.clear_button.setEnabled(False); self.import_button.setEnabled(False)
   threading.Thread(target=e.worker,args=(queries,n,w,h,sources,self.strict.isChecked(),lo,hi),daemon=True).start()
  def poll(self):
-  self.update_poll()
+  self.remote_poll(); self.update_poll()
   while not e.Q.empty():
    kind,val=e.Q.get()
    if kind=='image':
@@ -219,7 +273,7 @@ class Window(QMainWindow):
    elif kind=='done':
     items=[self.gallery.takeItem(0) for _ in range(self.gallery.count())]; items.sort(key=lambda i:e.rank_result(self.results[i.data(Qt.ItemDataRole.UserRole)]),reverse=True)
     for item in items:self.gallery.addItem(item)
-    self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.import_button.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}')
+    self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.import_button.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}'); self.remote_complete()
    else:self.log.appendPlainText(str(val))
  def preview(self,item):
   im,url,link,lic,title,query=self.results[item.data(Qt.ItemDataRole.UserRole)]
@@ -248,7 +302,7 @@ class Window(QMainWindow):
    QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}')
   except Exception as ex: QMessageBox.critical(self,'Ошибка',str(ex))
  def closeEvent(self,event):
-  e.stop.set(); event.accept()
+  self.remote_shutdown.set(); e.stop.set(); event.accept()
 
 def main():
  app=QApplication(sys.argv); app.setApplicationName('PhotoFinder Pro'); app.setStyle('Fusion')

@@ -11,20 +11,20 @@ import remote_agent as remote
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.8.0'); self.resize(1280,850); self.setMinimumSize(900,600)
+  self.setWindowTitle('PhotoFinder Pro 0.8.1'); self.resize(1280,850); self.setMinimumSize(900,600)
   self.results=[]; self.running=False
   self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
   sidebar=QWidget(); sidebar.setObjectName('sidebar'); sidebar.setFixedWidth(250); layout.addWidget(sidebar); side=QVBoxLayout(sidebar); side.setContentsMargins(14,18,14,18); side.setSpacing(7)
-  brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:23px;font-weight:700;color:#eaf0ff'); side.addWidget(brand)
+  brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:21px;font-weight:700'); side.addWidget(brand)
   side.addWidget(QLabel('Архивный поиск'))
   side.addSpacing(12)
   self.sources=[]
   for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ'),(e.vk,'VK'),(e.telegram,'Telegram'),(e.pastvu,'PastVu')]:
    c=QCheckBox(name); c.setChecked(True); c.hide(); self.sources.append((fn,c))
   settings=QWidget(); settings_layout=QVBoxLayout(settings); settings_layout.setContentsMargins(0,0,0,0); settings_layout.setSpacing(7)
-  settings_toggle=QPushButton('Параметры поиска ▾'); settings_toggle.setCheckable(True); settings_toggle.setChecked(False); settings_toggle.toggled.connect(settings.setVisible); side.addWidget(settings_toggle)
-  side.addWidget(settings); settings.hide()
+  self.settings_dialog=QDialog(self); self.settings_dialog.setWindowTitle('Настройки PhotoFinder'); self.settings_dialog.resize(420,480); settings_box=QVBoxLayout(self.settings_dialog); settings_box.addWidget(settings)
+  settings_toggle=QPushButton('⚙  Настройки'); settings_toggle.clicked.connect(self.settings_dialog.show); side.addWidget(settings_toggle)
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',600,1920),('Мин. высота',400,1920)]:
    settings_layout.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); settings_layout.addWidget(s); self.fields.append(s)
@@ -79,14 +79,20 @@ class Window(QMainWindow):
   remote_menu=self.menuBar().addMenu('Удалённое управление')
   remote_action=QAction('Подключить GitHub Remote',self); remote_action.triggered.connect(self.enable_remote); remote_menu.addAction(remote_action)
   self.awake_process=None
-  self.awake_toggle=QCheckBox('Не усыплять Mac'); side.insertWidget(side.count()-1,self.awake_toggle)
+  self.awake_toggle=QCheckBox('Не усыплять Mac'); settings_box.addWidget(self.awake_toggle)
   self.awake_toggle.toggled.connect(self.sync_awake)
-  self.remote_auto=QCheckBox('Подключаться при запуске'); side.insertWidget(side.count()-1,self.remote_auto)
+  self.remote_auto=QCheckBox('Подключаться при запуске'); settings_box.addWidget(self.remote_auto)
   from PySide6.QtCore import QSettings
   self.preferences=QSettings('PhotoFinder','PhotoFinder Pro'); self.remote_auto.setChecked(self.preferences.value('remote_auto',False,type=bool)); self.remote_auto.toggled.connect(lambda checked:self.preferences.setValue('remote_auto',checked))
   self.awake_toggle.setChecked(self.preferences.value('remote_awake',False,type=bool)); self.awake_toggle.toggled.connect(lambda checked:self.preferences.setValue('remote_awake',checked))
+  theme=QComboBox(); theme.addItems(['Тёмная','Светлая','Системная']); theme.setCurrentIndex(self.preferences.value('theme',0,type=int)); settings_box.addWidget(QLabel('Оформление')); settings_box.addWidget(theme)
+  theme.currentIndexChanged.connect(self.apply_theme); self.apply_theme(theme.currentIndex())
   if self.remote_auto.isChecked(): QTimer.singleShot(500,self.enable_remote)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus(); self.refresh_history()
+ def apply_theme(self,index):
+  self.preferences.setValue('theme',index)
+  app=QApplication.instance(); app.setStyleSheet(DARK_STYLE if index==0 else LIGHT_STYLE if index==1 else '')
+  self.welcome.setStyleSheet('font-size:25px;font-weight:600');
  def refresh_history(self):
   import json
   self.history_list.clear()
@@ -369,8 +375,10 @@ class Window(QMainWindow):
   if self.awake_process is not None:self.awake_process.terminate()
   event.accept()
 
+DARK_STYLE="QWidget {background:#212121;color:#ececec;font-size:13px;} QWidget#sidebar {background:#171717;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#303030;border:1px solid #414141;border-radius:18px;} QWidget#composer QPlainTextEdit {background:#303030;border:0;} QPlainTextEdit,QSpinBox {background:#292929;border:1px solid #444;border-radius:9px;padding:8px;} QListWidget {background:#212121;border:0;} QPushButton {background:transparent;border:0;border-radius:8px;padding:9px;} QPushButton:hover,QPushButton:checked {background:#383838;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#ededed;color:#171717;font-weight:700;border-radius:19px;font-size:19px;padding:0;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#424242;border-radius:8px;} QListWidget#history {background:#171717;} QListWidget#history::item {padding:7px;border-radius:6px;} QListWidget#history::item:hover {background:#303030;} QProgressBar {border:0;background:#303030;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#a3a3a3;border-radius:4px;}"
+LIGHT_STYLE="QWidget {background:#ffffff;color:#242424;font-size:13px;} QWidget#sidebar {background:#f4f4f4;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#f1f1f1;border:1px solid #dedede;border-radius:18px;} QWidget#composer QPlainTextEdit {background:#f1f1f1;border:0;} QPlainTextEdit,QSpinBox {background:#f7f7f7;border:1px solid #cccccc;border-radius:9px;padding:8px;} QListWidget {background:#ffffff;border:0;} QPushButton {background:transparent;border:0;border-radius:8px;padding:9px;} QPushButton:hover,QPushButton:checked {background:#e7e7e7;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#222222;color:#ffffff;font-weight:700;border-radius:19px;font-size:19px;padding:0;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#dddddd;border-radius:8px;} QListWidget#history {background:#f4f4f4;} QListWidget#history::item {padding:7px;border-radius:6px;} QListWidget#history::item:hover {background:#f1f1f1;} QProgressBar {border:0;background:#f1f1f1;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#777777;border-radius:4px;}"
 def main():
  app=QApplication(sys.argv); app.setApplicationName('PhotoFinder Pro'); app.setStyle('Fusion')
- app.setStyleSheet('QWidget {background:#212121;color:#ececec;font-size:13px;} QWidget#sidebar {background:#171717;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#303030;border:1px solid #414141;border-radius:18px;} QWidget#composer QPlainTextEdit {background:#303030;border:0;} QPlainTextEdit,QSpinBox {background:#292929;border:1px solid #444;border-radius:9px;padding:8px;} QListWidget {background:#212121;border:0;} QPushButton {background:transparent;border:0;border-radius:8px;padding:9px;} QPushButton:hover,QPushButton:checked {background:#383838;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#ededed;color:#171717;font-weight:700;border-radius:19px;font-size:19px;padding:0;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#424242;border-radius:8px;} QListWidget#history {background:#171717;} QListWidget#history::item {padding:7px;border-radius:6px;} QListWidget#history::item:hover {background:#303030;} QProgressBar {border:0;background:#303030;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#a3a3a3;border-radius:4px;}')
+ app.setStyleSheet(DARK_STYLE)
  w=Window(); w.show(); sys.exit(app.exec())
 if __name__=='__main__':main()

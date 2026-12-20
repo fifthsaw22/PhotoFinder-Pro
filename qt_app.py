@@ -1,8 +1,8 @@
 import sys, threading, csv, io, zipfile, xml.etree.ElementTree as ET
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, QSize, QUrl
+from PySide6.QtCore import Qt, QTimer, QSize, QUrl, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction, QDesktopServices
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox,QInputDialog,QToolButton,QMenu,QSizePolicy)
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox,QInputDialog,QToolButton,QMenu,QSizePolicy,QGraphicsOpacityEffect,QScroller)
 import engine as e
 import qt_updater as updater
 import queue, subprocess
@@ -11,12 +11,12 @@ import remote_agent as remote
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.11.2'); self.resize(1280,850); self.setMinimumSize(900,600)
+  self.setWindowTitle('PhotoFinder Pro 0.12.0'); self.resize(1280,850); self.setMinimumSize(900,600)
   self.results=[]; self.running=False; self.chat_id=None; self.chat_name=None
   self.chat_dir=Path.home()/'Library/Application Support/PhotoFinder Pro/chats'; self.chat_dir.mkdir(parents=True,exist_ok=True)
   self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
   base=QWidget(); self.setCentralWidget(base); layout=QHBoxLayout(base); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
-  sidebar=QWidget(); sidebar.setObjectName('sidebar'); sidebar.setFixedWidth(250); layout.addWidget(sidebar); side=QVBoxLayout(sidebar); side.setContentsMargins(14,18,14,18); side.setSpacing(7)
+  sidebar=QWidget(); sidebar.setObjectName('sidebar'); sidebar.setMinimumWidth(0); sidebar.setMaximumWidth(250); self.sidebar=sidebar; self.sidebar_animation=QPropertyAnimation(sidebar,b'maximumWidth',self); self.sidebar_animation.setDuration(220); self.sidebar_animation.setEasingCurve(QEasingCurve.Type.InOutCubic); layout.addWidget(sidebar); side=QVBoxLayout(sidebar); side.setContentsMargins(14,18,14,18); side.setSpacing(7)
   brand=QLabel('PhotoFinder Pro'); brand.setStyleSheet('font-size:21px;font-weight:700'); side.addWidget(brand)
   side.addWidget(QLabel('Архивный поиск'))
   side.addSpacing(12)
@@ -49,7 +49,7 @@ class Window(QMainWindow):
   footer=QHBoxLayout(); side.addLayout(footer); settings_toggle.setText('⚙'); settings_toggle.setToolTip('Настройки и обновления'); settings_toggle.setFixedSize(34,34); footer.addWidget(settings_toggle); self.remote_status.setText('● Offline'); footer.addWidget(self.remote_status,1)
   workspace=QWidget(); layout.addWidget(workspace,1); main=QVBoxLayout(workspace); main.setContentsMargins(26,18,26,18); main.setSpacing(10)
   header=QHBoxLayout(); main.addLayout(header)
-  toggle=QPushButton('☰'); toggle.setToolTip('Показать или скрыть боковую панель'); toggle.clicked.connect(lambda:sidebar.setVisible(not sidebar.isVisible())); header.addWidget(toggle); header.addWidget(QLabel('PhotoFinder Pro')); header.addStretch()
+  toggle=QPushButton('☰'); toggle.setToolTip('Показать или скрыть боковую панель'); toggle.clicked.connect(self.toggle_sidebar); header.addWidget(toggle); header.addWidget(QLabel('PhotoFinder Pro')); header.addStretch()
   self.query=QPlainTextEdit(); self.query.setPlaceholderText('Какие фотографии найти? Каждый запрос с новой строки'); self.query.setFixedHeight(64)
   tools_panel=QWidget(); tools_layout=QVBoxLayout(tools_panel); tools_layout.setContentsMargins(0,0,0,0)
   tools_toggle=QPushButton('＋'); tools_toggle.setCheckable(True); tools_toggle.toggled.connect(tools_panel.setVisible); tools_panel.hide()
@@ -71,7 +71,7 @@ class Window(QMainWindow):
    btn=QPushButton(label); btn.clicked.connect(lambda checked=False,m=mode:self.gallery_mode(m)); gallery_bar.addWidget(btn); self.result_controls.append(btn)
   self.gallery=QListWidget(); self.gallery.setViewMode(QListWidget.ViewMode.IconMode); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setIconSize(QSize(240,160)); self.gallery.setGridSize(QSize(260,205)); self.gallery.setSpacing(6); self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview)
   self.welcome=QLabel('Какие фотографии найдём сегодня?'); self.welcome.setAlignment(Qt.AlignmentFlag.AlignCenter); self.welcome.setStyleSheet('font-size:25px;font-weight:600;color:#dedede'); main.insertWidget(main.indexOf(self.gallery),self.welcome,1)
-  self.gallery.hide()
+  self.gallery.hide(); self.gallery.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel); self.history_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel); self._active_view=None
   composer=QWidget(); composer.setObjectName('composer'); compose=QVBoxLayout(composer); compose.setContentsMargins(12,10,12,10); compose.addWidget(self.query); compose.addWidget(tools_panel); bar.removeWidget(self.go); bar.removeWidget(self.clear_button); self.clear_button.hide(); bar.insertWidget(0,tools_toggle); bar.addStretch(); bar.addWidget(self.go); compose.addLayout(bar); composer.setMaximumWidth(820); composer.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Preferred); composer_row=QHBoxLayout(); composer_row.addStretch(1); composer_row.addWidget(composer,8); composer_row.addStretch(1); main.addLayout(composer_row)
   self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumHeight(95); main.addWidget(self.log); self.log.hide()
   view=self.menuBar().addMenu('Вид'); logs=QAction('Журнал поиска',self); logs.setCheckable(True); logs.toggled.connect(self.log.setVisible); view.addAction(logs)
@@ -99,10 +99,21 @@ class Window(QMainWindow):
   theme.currentIndexChanged.connect(self.apply_theme); self.apply_theme(theme.currentIndex())
   if self.remote_auto.isChecked(): QTimer.singleShot(500,self.enable_remote)
   self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.query.setFocus(); self.refresh_history()
+ def toggle_sidebar(self):
+  a=self.sidebar_animation; a.stop(); width=self.sidebar.maximumWidth(); target=0 if getattr(self,'sidebar_open',True) else 250; self.sidebar_open=bool(target); a.setStartValue(width); a.setEndValue(target); a.start()
+ def transition_view(self,active):
+  if self._active_view==active:return
+  self._active_view=active
+  self.welcome.setVisible(not active); self.gallery.setVisible(active)
+  widget=self.gallery if active else self.welcome
+  if getattr(self,'view_animation',None):self.view_animation.stop()
+  effect=QGraphicsOpacityEffect(widget); widget.setGraphicsEffect(effect); effect.setOpacity(0.35)
+  a=QPropertyAnimation(effect,b'opacity',self); a.setDuration(180); a.setStartValue(0.35); a.setEndValue(1.0); a.setEasingCurve(QEasingCurve.Type.OutCubic); self.view_animation=a
+  a.finished.connect(lambda:widget.setGraphicsEffect(None)); a.start()
  def apply_theme(self,index):
   self.preferences.setValue('theme',index)
   app=QApplication.instance(); app.setStyleSheet(DARK_STYLE if index==0 else LIGHT_STYLE if index==1 else '')
-  self.welcome.setStyleSheet('font-size:25px;font-weight:600');
+  self.welcome.setStyleSheet('font-size:28px;font-weight:600');
  def refresh_history(self):
   import json
   self.history_list.clear()
@@ -430,7 +441,7 @@ class Window(QMainWindow):
   e.stop.set(); self.stop_button.setEnabled(False); self.status.setText('Останавливаю поиск…')
  def poll(self):
   active=self.running or bool(self.results)
-  self.welcome.setVisible(not active); self.gallery.setVisible(active)
+  self.transition_view(active)
   self.progress.setVisible(self.running); self.status.setVisible(active)
   for control in self.result_controls:control.setVisible(bool(self.results))
   self.go.setVisible(not self.running)
@@ -480,10 +491,10 @@ class Window(QMainWindow):
   if self.awake_process is not None:self.awake_process.terminate()
   event.accept()
 
-DARK_STYLE="QWidget {background:#212121;color:#ececec;font-size:13px;} QWidget#sidebar {background:#171717;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#303030;border:1px solid #414141;border-radius:18px;} QWidget#composer QPlainTextEdit {background:#303030;border:0;} QPlainTextEdit,QSpinBox {background:#292929;border:1px solid #444;border-radius:9px;padding:8px;} QListWidget {background:#212121;border:0;} QPushButton {background:transparent;border:0;border-radius:8px;padding:9px;} QPushButton:hover,QPushButton:checked {background:#383838;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#ededed;color:#171717;font-weight:700;border-radius:19px;font-size:19px;padding:0;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#424242;border-radius:8px;} QListWidget#history {background:#171717;} QListWidget#history::item {padding:7px;border-radius:6px;} QListWidget#history::item:hover {background:#303030;} QProgressBar {border:0;background:#303030;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#a3a3a3;border-radius:4px;}"
-LIGHT_STYLE="QWidget {background:#ffffff;color:#242424;font-size:13px;} QWidget#sidebar {background:#f4f4f4;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#f1f1f1;border:1px solid #dedede;border-radius:18px;} QWidget#composer QPlainTextEdit {background:#f1f1f1;border:0;} QPlainTextEdit,QSpinBox {background:#f7f7f7;border:1px solid #cccccc;border-radius:9px;padding:8px;} QListWidget {background:#ffffff;border:0;} QPushButton {background:transparent;border:0;border-radius:8px;padding:9px;} QPushButton:hover,QPushButton:checked {background:#e7e7e7;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#222222;color:#ffffff;font-weight:700;border-radius:19px;font-size:19px;padding:0;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#dddddd;border-radius:8px;} QListWidget#history {background:#f4f4f4;} QListWidget#history::item {padding:7px;border-radius:6px;} QListWidget#history::item:hover {background:#f1f1f1;} QProgressBar {border:0;background:#f1f1f1;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#777777;border-radius:4px;}"
+DARK_STYLE="QWidget {background:#212121;color:#ececec;font-size:14px;} QWidget#sidebar {background:#171717;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#303030;border:1px solid #414141;border-radius:22px;} QWidget#composer QPlainTextEdit {background:#303030;border:0;} QPlainTextEdit,QSpinBox {background:#292929;border:1px solid #444;border-radius:9px;padding:8px;} QListWidget {background:#212121;border:0;} QPushButton {background:transparent;border:0;border-radius:10px;padding:10px;} QPushButton:hover,QPushButton:checked {background:#383838;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#ededed;color:#171717;font-weight:700;border-radius:19px;font-size:19px;padding:0;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#424242;border-radius:8px;} QListWidget#history {background:#171717;} QListWidget#history::item {padding:7px;border-radius:6px;} QListWidget#history::item:hover {background:#303030;} QProgressBar {border:0;background:#303030;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#8aa9ed;border-radius:4px;}"
+LIGHT_STYLE="QWidget {background:#ffffff;color:#242424;font-size:14px;} QWidget#sidebar {background:#f4f4f4;} QWidget#sidebar QLabel,QWidget#sidebar QCheckBox {background:transparent;} QWidget#composer {background:#f1f1f1;border:1px solid #dedede;border-radius:22px;} QWidget#composer QPlainTextEdit {background:#f1f1f1;border:0;} QPlainTextEdit,QSpinBox {background:#f7f7f7;border:1px solid #cccccc;border-radius:9px;padding:8px;} QListWidget {background:#ffffff;border:0;} QPushButton {background:transparent;border:0;border-radius:10px;padding:10px;} QPushButton:hover,QPushButton:checked {background:#e7e7e7;} QWidget#sidebar QPushButton {text-align:left;} QPushButton#primary {background:#222222;color:#ffffff;font-weight:700;border-radius:19px;font-size:19px;padding:0;} QPushButton:disabled {color:#777;} QListWidget::item:selected {background:#dddddd;border-radius:8px;} QListWidget#history {background:#f4f4f4;} QListWidget#history::item {padding:7px;border-radius:6px;} QListWidget#history::item:hover {background:#f1f1f1;} QProgressBar {border:0;background:#f1f1f1;border-radius:4px;text-align:center;max-height:12px;} QProgressBar::chunk {background:#547dcc;border-radius:4px;}"
 def main():
- app=QApplication(sys.argv); app.setApplicationName('PhotoFinder Pro'); app.setStyle('Fusion')
+ app=QApplication(sys.argv); app.setApplicationName('PhotoFinder Pro'); app.setStyle('macintosh' if sys.platform=='darwin' else 'Fusion')
  app.setStyleSheet(DARK_STYLE)
  w=Window(); w.show(); sys.exit(app.exec())
 if __name__=='__main__':main()

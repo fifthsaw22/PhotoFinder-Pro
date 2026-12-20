@@ -1,14 +1,21 @@
 import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pathlib, os
 import certifi, sys, shutil, urllib.error, time
-VERSION='0.11.0'
+VERSION='0.11.1'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
 RAW='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/'
 def fetch(name,ref,fresh=False):
  url=RAW+ref+'/'+name
  if fresh:url+='?v='+str(time.time_ns())
- req=urllib.request.Request(url,headers={'User-Agent':'PhotoFinder-Pro','Cache-Control':'no-cache'})
- with urllib.request.urlopen(req,timeout=60,context=ssl.create_default_context(cafile=certifi.where())) as r:
-  return r.read()
+ errors=[]
+ for address in (url,API+name+'?ref='+ref):
+  try:
+   req=urllib.request.Request(address,headers={'User-Agent':'PhotoFinder-Pro','Cache-Control':'no-cache','Accept':'application/vnd.github.raw+json' if address.startswith(API) else '*/*'})
+   with urllib.request.urlopen(req,timeout=15,context=ssl.create_default_context(cafile=certifi.where())) as r:
+    data=r.read(1048577)
+    if not data or len(data)>1048576:raise ValueError('Некорректный размер файла')
+    return data
+  except (OSError,ValueError) as ex:errors.append(req.host+': '+str(ex))
+ raise RuntimeError('Не удалось получить '+name+'. '+' / '.join(errors))
 def check():
  env=dict(os.environ,GIT_TERMINAL_PROMPT='0')
  errors=[]

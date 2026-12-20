@@ -8,35 +8,74 @@ from collections import defaultdict
 last_request=defaultdict(float)
 api_cache={}
 page_search_cache={}
+cache_lock=threading.Lock()
+host_locks={}
+host_locks_guard=threading.Lock()
+host_cooldown=defaultdict(float)
+result_lock=threading.Lock()
+task_local=threading.local()
+MAX_WORKERS=4
 class RateLimit(Exception): pass
 Q=queue.Queue(); results=[]; seen=set(); stop=threading.Event()
+
+def cancelled():
+ event=getattr(task_local,'cancel',None)
+ return stop.is_set() or (event is not None and event.is_set())
+
+def wait_cancel(seconds):
+ deadline=time.monotonic()+max(0,seconds)
+ while not cancelled():
+  remain=deadline-time.monotonic()
+  if remain<=0:return False
+  stop.wait(min(0.1,remain))
+ return True
+
 def get(url):
  host=p.urlsplit(url).hostname or ''
- for attempt in range(3):
-  delay=max(0, 1.5-(time.monotonic()-last_request[host]))
-  if stop.wait(delay):raise InterruptedError('Остановлено')
-  last_request[host]=time.monotonic()
-  try:
-   with u.urlopen(u.Request(url,headers={'User-Agent':'PhotoFinderPersonal/0.3 (personal desktop image research)'}),timeout=30,context=ssl.create_default_context(cafile=certifi.where())) as r:return r.read(40*1024*1024+1)
-  except u.HTTPError as e:
-   if e.code not in (429,503):raise
-   raw=e.headers.get('Retry-After','')
-   try: wait=float(raw)
-   except ValueError:
-    try: wait=(parsedate_to_datetime(raw)-datetime.now(timezone.utc)).total_seconds()
-    except Exception: wait=60*(2**attempt)
-   wait=max(5,wait)
-   if attempt==2 or wait>180:raise RateLimit(f'{host}: HTTP {e.code}; источник приостановлен, повторите позже')
-   Q.put(('log',f'{host}: HTTP {e.code}, ожидание {wait:.0f} сек.'))
-   if stop.wait(wait):raise InterruptedError('Остановлено')
+ with host_locks_guard:lock=host_locks.setdefault(host,threading.Lock())
+ while not lock.acquire(timeout=0.1):
+  if cancelled():raise InterruptedError('Остановлено')
+ try:
+  if cancelled():raise InterruptedError('Остановлено')
+  if host_cooldown[host]>time.monotonic():raise RateLimit(f'{host}: источник временно приостановлен')
+  for attempt in range(3):
+   delay=max(0,1.5-(time.monotonic()-last_request[host]))
+   if wait_cancel(delay):raise InterruptedError('Остановлено')
+   last_request[host]=time.monotonic()
+   try:
+    with u.urlopen(u.Request(url,headers={'User-Agent':'PhotoFinderPersonal/0.3 (personal desktop image research)'}),timeout=30,context=ssl.create_default_context(cafile=certifi.where())) as r:return r.read(40*1024*1024+1)
+   except u.HTTPError as ex:
+    if ex.code not in (429,503):raise
+    raw=ex.headers.get('Retry-After','')
+    try:wait=float(raw)
+    except ValueError:
+     try:wait=(parsedate_to_datetime(raw)-datetime.now(timezone.utc)).total_seconds()
+     except Exception:wait=60*(2**attempt)
+    wait=max(5,wait)
+    host_cooldown[host]=time.monotonic()+wait
+    # Longer service pauses should not hold up the whole search.
+    if attempt==2 or wait>30:raise RateLimit(f'{host}: HTTP {ex.code}; источник приостановлен, повторите позже')
+    Q.put(('log',f'{host}: HTTP {ex.code}, ожидание {wait:.0f} сек.'))
+    if wait_cancel(wait):raise InterruptedError('Остановлено')
+ finally:lock.release()
+
+def cache_read(cache,key):
+ with cache_lock:
+  item=cache.get(key)
+  return item[1] if item and time.monotonic()-item[0]<1800 else None
+
+def cache_write(cache,key,value,maxsize):
+ with cache_lock:
+  if len(cache)>=maxsize and key not in cache:cache.pop(next(iter(cache)))
+  cache[key]=(time.monotonic(),value)
+
 def api(base,params):
  url=base+'?'+p.urlencode(params)
- cached=api_cache.get(url)
- if cached and time.monotonic()-cached[0]<1800:return cached[1]
+ cached=cache_read(api_cache,url)
+ if cached is not None:return cached
  d=json.loads(get(url))
  if 'error' in d:raise RuntimeError(str(d['error']))
- if len(api_cache)>=512:api_cache.pop(next(iter(api_cache)))
- api_cache[url]=(time.monotonic(),d)
+ cache_write(api_cache,url,d,512)
  return d
 def commons(s):
  d=api('https://commons.wikimedia.org/w/api.php',dict(action='query',generator='search',gsrsearch=contextual(s),gsrnamespace=6,gsrlimit=50,prop='imageinfo',iiprop='url|extmetadata|size|mime',iiurlwidth=1920,format='json'))
@@ -88,51 +127,93 @@ def relevance(query,title):
   # Conservative Russian inflection matching, not identity verification.
   return bool(re.fullmatch('[а-я]{5,}',t)) and any(re.fullmatch('[а-я]{5,}',w) and t[:5]==w[:5] and abs(len(t)-len(w))<=3 for w in words)
  return round(100*sum(match(t) for t in wanted)/max(1,len(wanted)))
-def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009):
+def source_candidates(source,s,start_year,end_year):
+ from itertools import chain,islice
+ return islice(chain.from_iterable(source(q,start_year,end_year) if source in (russian_photo,pastvu) else source(q) for q in variants(s)),120)
+
+def valid_candidate(url,title,query,strict,lo,hi):
+ if not url or p.urlsplit(url).scheme not in ('http','https'):return False
+ label=re.sub(r'[_-]+',' ',str(title)).lower()
+ if re.search(r'\b(?:кадр из|сериал\w*|кинофильм\w*|постер\w*|нейросеть|ai generated|film still|movie poster|tv series|fan art)\b',label):return False
+ if re.search(r'\b(?:coat of arms|constituencies|flag of|map of|maps|postage stamp|postage stamps|banknote|passport|decree|diagram|heraldry|герб\w*|флаг\w*|карт[аы]|марка|почтовые марки|банкнот\w*|указ\w*|схема)\b',label) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif','.djvu')):return False
+ years=[int(y) for y in re.findall(r'\b(?:19\d{2}|20[0-2]\d)\b',label)]
+ return not strict or (not str(title).startswith('Без подписи') and relevance(query,title)>=70 and (not years or any(lo<=y<=hi for y in years)))
+
+def source_batch(source,candidates,budget,quota,s,w,h,strict,words,lo,hi,query_done):
+ # Only one thread may consume a particular generator at a time.
+ task_local.cancel=query_done
+ accepted=0
  try:
+  if cancelled():return 'done'
+  while accepted<budget and not cancelled():
+   url,link,license,title=next(candidates)
+   if cancelled():break
+   if not valid_candidate(url,title,words or s,strict,lo,hi):continue
+   try:
+    data=get(url)
+    if cancelled():break
+    if len(data)>40*1024*1024:continue
+    with Image.open(io.BytesIO(data)) as original:
+     im=original.convert('RGB')
+    im.thumbnail((1920,1920))
+    if im.width<w or im.height<h:
+     Q.put(('log',f'Маленькое изображение: {title} ({im.width}x{im.height})'));continue
+    px=list(im.resize((9,8)).convert('L').getdata())
+    key=sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8))
+    # Admission and queue insertion are atomic across all source workers.
+    with result_lock:
+     if cancelled() or len(seen)>=quota:return 'done'
+     if any((key^k).bit_count()<=4 for k in seen):continue
+     seen.add(key);Q.put(('image',(im,url,link,license,title,s)))
+     accepted+=1
+     if len(seen)>=quota:query_done.set()
+   except (RateLimit,InterruptedError):raise
+   except Exception as ex:Q.put(('log',f'Ошибка загрузки {title}: {ex}'))
+  return 'done' if cancelled() else 'more'
+ except (StopIteration,InterruptedError):return 'done'
+ except RateLimit as ex:Q.put(('log',str(ex)));return 'blocked'
+ except urllib.error.HTTPError as ex:
+  Q.put(('log',source.__name__+': '+str(ex)))
+  return 'blocked' if ex.code in (401,403,429) else 'done'
+ except Exception as ex:Q.put(('log',source.__name__+': '+str(ex)));return 'done'
+ finally:task_local.cancel=None
+
+def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009):
+ from concurrent.futures import ThreadPoolExecutor
+ try:
+  if not queries or not sources:return
+  sources=list(dict.fromkeys(sources))
   blocked=set()
   initial=len(seen)
-  for idx,s in enumerate(queries):
-   if stop.is_set():return
-   quota=initial+((limit-initial)*(idx+1)+len(queries)-1)//len(queries)
-   words,query_lo,query_hi=archive_query(s,start_year,end_year)
-   for source in sources:
-    if source in blocked:continue
-    if len(seen)>=quota:break
-    source_quota=min(quota,len(seen)+max(1,(quota-len(seen)+len(sources)-sources.index(source)-1)//(len(sources)-sources.index(source))))
+  if initial>=limit:return
+  with ThreadPoolExecutor(max_workers=min(MAX_WORKERS,len(sources)),thread_name_prefix='PhotoFinder') as pool:
+   for idx,s in enumerate(queries):
+    if stop.is_set():return
+    quota=initial+((limit-initial)*(idx+1)+len(queries)-1)//len(queries)
+    if len(seen)>=quota:continue
+    words,lo,hi=archive_query(s,start_year,end_year)
+    query_done=threading.Event()
+    active={source:source_candidates(source,s,start_year,end_year) for source in sources if source not in blocked}
+    Q.put(('log',f'Запрос {idx+1}/{len(queries)}: {s} — источников: {len(active)}, одновременно до {MAX_WORKERS}'))
     try:
-     Q.put(('log',f'{source.__name__}: {s}'))
-     from itertools import chain
-     from itertools import islice
-     for url,link,license,title in islice(chain.from_iterable(source(q,start_year,end_year) if source in (russian_photo,pastvu) else source(q) for q in variants(s)),120):
-      if stop.is_set() or len(seen)>=limit:return
-      if len(seen)>=source_quota:break
-      if not url or p.urlsplit(url).scheme not in ('http','https'):continue
-      label=re.sub(r'[_-]+',' ',str(title)).lower()
-      if re.search(r'\b(?:кадр из|сериал\w*|кинофильм\w*|постер\w*|нейросеть|ai generated|film still|movie poster|tv series|fan art)\b',label):continue
-      if re.search(r'\b(?:coat of arms|constituencies|flag of|map of|maps|postage stamp|postage stamps|banknote|passport|decree|diagram|heraldry|герб\w*|флаг\w*|карт[аы]|марка|почтовые марки|банкнот\w*|указ\w*|схема)\b',label) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif','.djvu')):continue
-      years=[int(y) for y in re.findall(r'\b(?:19\d{2}|20[0-2]\d)\b',label)]
-      if strict and (str(title).startswith('Без подписи') or relevance(words or s,title)<70 or (years and not any(query_lo<=y<=query_hi for y in years))):continue
-      try:
-       data=get(url)
-       if len(data)>40*1024*1024:continue
-       im=Image.open(io.BytesIO(data)).convert('RGB')
-       im.thumbnail((1920,1920))
-       if im.width<w or im.height<h:
-        Q.put(('log',f'Маленькое изображение: {title} ({im.width}x{im.height})'));continue
-       tiny=im.resize((9,8)).convert('L'); px=list(tiny.getdata()); key=sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8))
-       if any((key^k).bit_count()<=4 for k in seen):continue
-       seen.add(key);Q.put(('image',(im,url,link,license,title,s)))
-      except (RateLimit,InterruptedError):raise
-      except Exception as e:Q.put(('log',f'Ошибка загрузки {title}: {e}'));continue
-    except InterruptedError:return
-    except RateLimit as ex:
-     blocked.add(source); Q.put(('log',str(ex)))
-    except urllib.error.HTTPError as ex:
-     if ex.code in (401,403,429):blocked.add(source)
-     Q.put(('log',source.__name__+': '+str(ex)))
-    except Exception as e:Q.put(('status',source.__name__+': '+str(e)))
- finally:Q.put(('done',None))
+     # Give all sources an initial share, then redistribute unused slots.
+     # A source resumes its generator rather than repeating network searches.
+     while active and not stop.is_set() and not query_done.is_set():
+      remaining=quota-len(seen)
+      if remaining<=0:break
+      budget=max(1,(remaining+len(active)-1)//len(active))
+      futures={source:pool.submit(source_batch,source,candidates,budget,quota,s,w,h,strict,words,lo,hi,query_done) for source,candidates in active.items()}
+      for source,future in futures.items():
+       state=future.result()
+       if state=='blocked':blocked.add(source)
+       if state!='more':active.pop(source,None)
+    finally:
+     query_done.set()
+     for candidates in active.values():
+      # Normally all futures have been joined; generators carry no open sockets.
+      try:candidates.close()
+      except (AttributeError,ValueError):pass
+ finally:Q.put(('done',{'stopped':stop.is_set()}))
 
 # Context aliases for the documentary test corpus; not identity verification.
 ALIASES={'тяп-ляп':'Тяп-ляп ОПГ Казань','сергей антипов':'Сергей Антипов Тяп-ляп Казань','хади такташ':'Хади Такташ ОПГ Казань','радик галиакберов':'Радик Галиакберов Раджа ОПГ','сергей тимофеев':'Сергей Тимофеев Сильвестр Ореховская ОПГ'}
@@ -192,7 +273,7 @@ def import_pages(urls,limit,w,h):
  for url in urls:
   if stop.is_set() or len(seen)>=limit:break
   import_page(url,limit,w,h,notify=False)
- Q.put(('done',None))
+ Q.put(('done',{'stopped':stop.is_set()}))
 
 # Rank metadata matches; a score is not a verified identity or date.
 def rank_result(row):
@@ -217,12 +298,11 @@ def news(s):
 def public_pages(s,domains):
  import xml.etree.ElementTree as ET
  q=contextual(s)+' ('+' OR '.join('site:'+d for d in domains)+')'
- cached=page_search_cache.get(q)
- if cached and time.monotonic()-cached[0]<1800:root=cached[1]
+ cached=cache_read(page_search_cache,q)
+ if cached is not None:root=cached
  else:
   root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss'})))
-  if len(page_search_cache)>=128:page_search_cache.pop(next(iter(page_search_cache)))
-  page_search_cache[q]=(time.monotonic(),root)
+  cache_write(page_search_cache,q,root,128)
  for item in root.findall('.//item')[:15]:
   link=item.findtext('link',''); host=p.urlsplit(link).hostname or ''
   if not any(host==d or host.endswith('.'+d) for d in domains):continue
@@ -292,7 +372,7 @@ def russian_photo(s,lo=1980,hi=2009):
  parser=Cards();parser.feed(get(search).decode('utf-8',errors='replace'))
  Q.put(('log',f'История России в фотографиях: {len(parser.cards)} карточек, {lo}–{hi}'))
  for card in parser.cards[:10]:
-  if stop.is_set():return
+  if cancelled():return
   cid=card.get('id','')
   if not re.fullmatch(r'\d+',cid) or not card.get('caption'):continue
   if relevance(q,card['caption'])<35:continue
@@ -329,7 +409,7 @@ def pastvu(s,lo=1980,hi=2009):
    data=pastvu_api('photo.giveNearestPhotos',{'geo':CITY_POINTS[city],'year':lo,'year2':hi,'distance':10000,'type':1,'limit':30,'skip':skip})
    photos=data.get('photos',[])
    for a in photos:
-    if stop.is_set():return
+    if cancelled():return
     if not isinstance(a.get('year'),int) or not lo<=a['year']<=hi:continue
     row=pastvu_row(a,'окрестности '+city)
     if row:yield row

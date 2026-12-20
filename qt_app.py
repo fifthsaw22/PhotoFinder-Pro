@@ -11,7 +11,7 @@ import remote_agent as remote
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.10.1'); self.resize(1280,850); self.setMinimumSize(900,600)
+  self.setWindowTitle('PhotoFinder Pro 0.11.0'); self.resize(1280,850); self.setMinimumSize(900,600)
   self.results=[]; self.running=False; self.chat_id=None; self.chat_name=None
   self.chat_dir=Path.home()/'Library/Application Support/PhotoFinder Pro/chats'; self.chat_dir.mkdir(parents=True,exist_ok=True)
   self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
@@ -60,7 +60,7 @@ class Window(QMainWindow):
   self.import_button=QPushButton('Импорт фото по ссылке'); self.import_button.clicked.connect(self.import_link); tools_layout.addWidget(self.import_button)
   bar=QHBoxLayout()
   self.go=QPushButton('↑'); self.go.setObjectName('primary'); self.go.setToolTip('Начать поиск'); self.go.setFixedSize(38,38); self.go.clicked.connect(self.search); bar.addWidget(self.go)
-  stop=QPushButton('Остановить'); stop.clicked.connect(e.stop.set); bar.addWidget(stop); self.stop_button=stop
+  stop=QPushButton('Остановить'); stop.clicked.connect(self.stop_search); bar.addWidget(stop); self.stop_button=stop
   save=QPushButton('↓ Выбранные'); save.clicked.connect(lambda:self.save(False)); bar.addWidget(save)
   allsave=QPushButton('↓ Все'); allsave.clicked.connect(lambda:self.save(True)); bar.addWidget(allsave)
   self.clear_button=QPushButton('Новый поиск'); self.clear_button.clicked.connect(self.clear_search); bar.addWidget(self.clear_button)
@@ -291,7 +291,7 @@ class Window(QMainWindow):
     self.fields[0].setValue(job['limit']); self.fields[1].setValue(job['min_width']); self.fields[2].setValue(job['min_height'])
     self.strict.setChecked(job['strict']); self.years[0].setValue(job['year_from']); self.years[1].setValue(job['year_to'])
     self.search()
- def remote_complete(self):
+ def remote_complete(self,stopped=False):
   if self.remote_job is None:return
   number,job=self.remote_job
   self.remote_job=None
@@ -308,7 +308,7 @@ class Window(QMainWindow):
       name=f'{i:04d}.jpg'; im.save(dest/name,quality=94); writer.writerow([name,title,q,link,url,lic])
     token=remote.keychain_token()
     if token:
-     remote.post_comment(token,number,'PhotoFinder: поиск завершён. Найдено фотографий: '+str(len(rows))+'. Сохранено локально: ~/Pictures/PhotoFinder Remote/job-'+str(number)+'. Проверь подлинность и права использования перед публикацией.')
+     remote.post_comment(token,number,('PhotoFinder: поиск остановлен пользователем. ' if stopped else 'PhotoFinder: поиск завершён. ')+'Найдено фотографий: '+str(len(rows))+'. Сохранено локально: ~/Pictures/PhotoFinder Remote/job-'+str(number)+'. Проверь подлинность и права использования перед публикацией.')
      remote.close_issue(token,number)
    except Exception as ex:
     self.remote_events.put(('notice','Не удалось сохранить удалённое задание: '+str(ex)))
@@ -426,6 +426,8 @@ class Window(QMainWindow):
   self.refresh_history()
   n,w,h=[s.value() for s in self.fields]; self.log.clear(); e.stop.clear(); self.progress.setRange(0,len(self.results)+n); self.progress.setValue(len(self.results)); self.go.setEnabled(False); self.running=True; self.clear_button.setEnabled(False); self.import_button.setEnabled(False)
   threading.Thread(target=e.worker,args=(queries,len(e.seen)+n,w,h,sources,self.strict.isChecked(),lo,hi),daemon=True).start()
+ def stop_search(self):
+  e.stop.set(); self.stop_button.setEnabled(False); self.status.setText('Останавливаю поиск…')
  def poll(self):
   active=self.running or bool(self.results)
   self.welcome.setVisible(not active); self.gallery.setVisible(active)
@@ -437,11 +439,11 @@ class Window(QMainWindow):
   while not e.Q.empty():
    kind,val=e.Q.get()
    if kind=='image':
-    im=val[0].copy(); im.thumbnail((240,160)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])+'\nСовпадение подписи: '+str(e.relevance(val[5],val[4]))+'%'); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}')
+    im=val[0].copy(); im.thumbnail((240,160)); buf=io.BytesIO(); im.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); item=QListWidgetItem(QIcon(pix),str(val[4])[:65]); item.setToolTip(str(val[4])+'\n'+str(val[3])+'\n'+str(val[2])+'\nСовпадение подписи: '+str(e.relevance(val[5],val[4]))+'%'); item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item); self.progress.setValue(len(self.results)); self.status.setText(f'Найдено: {len(self.results)}' if not e.stop.is_set() else 'Останавливаю поиск…')
    elif kind=='done':
     items=[self.gallery.takeItem(0) for _ in range(self.gallery.count())]; items.sort(key=lambda i:e.rank_result(self.results[i.data(Qt.ItemDataRole.UserRole)]),reverse=True)
     for item in items:self.gallery.addItem(item)
-    self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.import_button.setEnabled(True); self.status.setText(f'Поиск завершён: {len(self.results)}'); self.persist_chat(); self.remote_complete()
+    self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.import_button.setEnabled(True); self.stop_button.setEnabled(True); stopped=bool(val and val.get('stopped')); self.status.setText(('Поиск остановлен: ' if stopped else 'Поиск завершён: ')+str(len(self.results))); self.persist_chat(); self.remote_complete(stopped)
    else:self.log.appendPlainText(str(val))
  def preview(self,item):
   im,url,link,lic,title,query=self.results[item.data(Qt.ItemDataRole.UserRole)]

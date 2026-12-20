@@ -1,22 +1,33 @@
 import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pathlib, os
-import certifi, sys, shutil, urllib.error
-VERSION='0.10.0'
+import certifi, sys, shutil, urllib.error, time
+VERSION='0.10.1'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
 RAW='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/'
-def fetch(name,ref):
+def fetch(name,ref,fresh=False):
  url=RAW+ref+'/'+name
+ if fresh:url+='?v='+str(time.time_ns())
  req=urllib.request.Request(url,headers={'User-Agent':'PhotoFinder-Pro','Cache-Control':'no-cache'})
  with urllib.request.urlopen(req,timeout=60,context=ssl.create_default_context(cafile=certifi.where())) as r:
   return r.read()
 def check():
  env=dict(os.environ,GIT_TERMINAL_PROMPT='0')
+ errors=[]
+ refs=[]
  try:
-  ref=subprocess.check_output(['/usr/bin/git','ls-remote','https://github.com/fifthsaw22/PhotoFinder-Pro.git','refs/heads/qt-macos'],env=env,timeout=25,text=True,stderr=subprocess.DEVNULL).split()[0]
+  ref=subprocess.check_output(['/usr/bin/git','ls-remote','https://github.com/fifthsaw22/PhotoFinder-Pro.git','refs/heads/qt-macos'],env=env,timeout=8,text=True,stderr=subprocess.DEVNULL).split()[0]
   if not re.fullmatch(r'[a-f0-9]{40}',ref):raise ValueError('Некорректный ref')
- except Exception as ex:raise RuntimeError('Не удалось проверить актуальную версию через Git. Повторите позже.') from ex
- m=json.loads(fetch('qt-updates.json',ref))
- if not re.fullmatch(r'\d+\.\d+\.\d+',m['version']) or not re.fullmatch(r'[a-f0-9]{40}',m['commit']):raise ValueError('Некорректное обновление')
- return m if tuple(map(int,m['version'].split('.')))>tuple(map(int,VERSION.split('.'))) else None
+  refs.append(ref)
+ except Exception as ex:errors.append('Git: '+str(ex))
+ refs.append('qt-macos')
+ for ref in refs:
+  try:
+   m=json.loads(fetch('qt-updates.json',ref,fresh=(ref=='qt-macos')))
+   if not re.fullmatch(r'\d+\.\d+\.\d+',m['version']) or not re.fullmatch(r'[a-f0-9]{40}',m['commit']):raise ValueError('Некорректное обновление')
+   for name in ('qt_app.py','engine.py','qt_updater.py','remote_agent.py'):
+    if not re.fullmatch(r'[a-f0-9]{64}',m['sha256'][name]):raise ValueError('Некорректная контрольная сумма: '+name)
+   return m if tuple(map(int,m['version'].split('.')))>tuple(map(int,VERSION.split('.'))) else None
+  except Exception as ex:errors.append('HTTPS: '+str(ex))
+ raise RuntimeError('Не удалось проверить обновление через Git или HTTPS. Проверьте подключение к GitHub. '+ '; '.join(errors))
 def install(m,notify):
  python=pathlib.Path.home()/'Desktop/PhotoFinder_Qt/.venv/bin/python'
  if not python.is_file():raise RuntimeError('Не найдено окружение сборки PhotoFinder_Qt')

@@ -2,7 +2,7 @@ import sys, threading, csv, io, zipfile, xml.etree.ElementTree as ET
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize, QUrl, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QAction, QDesktopServices
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox,QInputDialog,QToolButton,QMenu,QSizePolicy,QGraphicsOpacityEffect,QScroller)
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPlainTextEdit,QPushButton,QCheckBox,QSpinBox,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QProgressBar,QAbstractItemView,QDialog,QScrollArea,QComboBox,QInputDialog,QToolButton,QMenu,QSizePolicy,QGraphicsOpacityEffect)
 import engine as e
 import qt_updater as updater
 import queue, subprocess
@@ -106,7 +106,9 @@ class Window(QMainWindow):
   self._active_view=active
   self.welcome.setVisible(not active); self.gallery.setVisible(active)
   widget=self.gallery if active else self.welcome
-  if getattr(self,'view_animation',None):self.view_animation.stop()
+  if getattr(self,'view_animation',None):
+   self.view_animation.stop(); self.view_animation.deleteLater()
+  for old in (self.gallery,self.welcome):old.setGraphicsEffect(None)
   effect=QGraphicsOpacityEffect(widget); widget.setGraphicsEffect(effect); effect.setOpacity(0.35)
   a=QPropertyAnimation(effect,b'opacity',self); a.setDuration(180); a.setStartValue(0.35); a.setEndValue(1.0); a.setEasingCurve(QEasingCurve.Type.OutCubic); self.view_animation=a
   a.finished.connect(lambda:widget.setGraphicsEffect(None)); a.start()

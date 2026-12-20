@@ -1,8 +1,28 @@
 import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pathlib, os
+import urllib.parse
 import certifi, sys, shutil, urllib.error, time
-VERSION='0.11.1'
+VERSION='0.11.2'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
 RAW='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/'
+def dns_fetch(address,accept):
+ import ipaddress
+ host=urllib.parse.urlsplit(address).hostname
+ if host not in ('raw.githubusercontent.com','api.github.com'):raise ValueError('Unexpected host')
+ errors=[]
+ for resolver in ('1.1.1.1','8.8.8.8'):
+  try:
+   output=subprocess.check_output(['/usr/bin/dig','@'+resolver,host,'A','+short','+time=3','+tries=1'],timeout=5,text=True)
+   for line in output.splitlines():
+    try: ip=ipaddress.IPv4Address(line.strip())
+    except ValueError:continue
+    if not ip.is_global:continue
+    try:
+     data=subprocess.check_output(['/usr/bin/curl','--fail','--silent','--show-error','--connect-timeout','8','--max-time','20','--max-filesize','1048576','--resolve',host+':443:'+str(ip),'-H','Accept: '+accept,'-H','User-Agent: PhotoFinder-Pro',address],timeout=25,stderr=subprocess.PIPE)
+     if not data or len(data)>1048576:raise ValueError('Invalid response size')
+     return data
+    except (OSError,ValueError,subprocess.SubprocessError) as ex:errors.append(str(ex))
+  except (OSError,subprocess.SubprocessError) as ex:errors.append(str(ex))
+ raise RuntimeError('DNS fallback: '+' / '.join(errors))
 def fetch(name,ref,fresh=False):
  url=RAW+ref+'/'+name
  if fresh:url+='?v='+str(time.time_ns())
@@ -15,6 +35,8 @@ def fetch(name,ref,fresh=False):
     if not data or len(data)>1048576:raise ValueError('Некорректный размер файла')
     return data
   except (OSError,ValueError) as ex:errors.append(req.host+': '+str(ex))
+  try:return dns_fetch(address,'application/vnd.github.raw+json' if address.startswith(API) else '*/*')
+  except Exception as ex:errors.append(str(ex))
  raise RuntimeError('Не удалось получить '+name+'. '+' / '.join(errors))
 def check():
  env=dict(os.environ,GIT_TERMINAL_PROMPT='0')

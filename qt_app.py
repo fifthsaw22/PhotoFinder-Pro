@@ -11,7 +11,7 @@ import remote_agent as remote
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PhotoFinder Pro 0.9.0'); self.resize(1280,850); self.setMinimumSize(900,600)
+  self.setWindowTitle('PhotoFinder Pro 0.10.0'); self.resize(1280,850); self.setMinimumSize(900,600)
   self.results=[]; self.running=False; self.chat_id=None; self.chat_name=None
   self.chat_dir=Path.home()/'Library/Application Support/PhotoFinder Pro/chats'; self.chat_dir.mkdir(parents=True,exist_ok=True)
   self.remote_shutdown=threading.Event(); self.remote_events=queue.Queue(); self.remote_job=None; self.remote_pending=False
@@ -21,10 +21,13 @@ class Window(QMainWindow):
   side.addWidget(QLabel('Архивный поиск'))
   side.addSpacing(12)
   self.sources=[]
-  for fn,name in [(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)'),(e.news,'СМИ'),(e.historical_press,'Региональные СМИ'),(e.vk,'VK'),(e.telegram,'Telegram'),(e.pastvu,'PastVu'),(e.social_archives,'OK / Дзен')]:
+  for fn,name in [(e.russian_photo,'История России в фотографиях'),(e.pastvu,'PastVu'),(e.news,'СМИ'),(e.historical_press,'Региональные СМИ'),(e.vk,'VK (открытый поиск)'),(e.telegram,'Telegram'),(e.social_archives,'OK / Дзен'),(e.commons,'Wikimedia'),(e.openverse,'Openverse'),(e.loc,'Library of Congress'),(e.archive,'Internet Archive (тест)')]:
    c=QCheckBox(name); c.setChecked(True); c.hide(); self.sources.append((fn,c))
   settings=QWidget(); settings_layout=QVBoxLayout(settings); settings_layout.setContentsMargins(0,0,0,0); settings_layout.setSpacing(7)
   self.settings_dialog=QDialog(self); self.settings_dialog.setWindowTitle('Настройки PhotoFinder'); self.settings_dialog.resize(420,480); settings_box=QVBoxLayout(self.settings_dialog); settings_box.addWidget(settings)
+  source_dialog=QDialog(self); source_dialog.setWindowTitle('Источники поиска'); source_layout=QVBoxLayout(source_dialog)
+  for fn,box in self.sources:source_layout.addWidget(box); box.show()
+  source_button=QPushButton('Источники поиска…'); source_button.clicked.connect(source_dialog.exec); settings_box.addWidget(source_button)
   settings_toggle=QPushButton('⚙  Настройки'); settings_toggle.clicked.connect(self.settings_dialog.show); 
   self.fields=[]
   for name,value,maximum in [('Количество',50,500),('Мин. ширина',600,1920),('Мин. высота',400,1920)]:
@@ -53,6 +56,7 @@ class Window(QMainWindow):
   scriptbar=QHBoxLayout(); tools_layout.addLayout(scriptbar)
   for label,fn in [('Загрузить сценарий',self.load_script),('Извлечь запросы из текста',self.extract_script),('Отчёт по пробелам',self.gaps)]:
    btn=QPushButton(label); btn.clicked.connect(fn); scriptbar.addWidget(btn)
+  browser_button=QPushButton('Поиск в Яндексе и других источниках'); browser_button.clicked.connect(self.research); tools_layout.addWidget(browser_button)
   self.import_button=QPushButton('Импорт фото по ссылке'); self.import_button.clicked.connect(self.import_link); tools_layout.addWidget(self.import_button)
   bar=QHBoxLayout()
   self.go=QPushButton('↑'); self.go.setObjectName('primary'); self.go.setToolTip('Начать поиск'); self.go.setFixedSize(38,38); self.go.clicked.connect(self.search); bar.addWidget(self.go)
@@ -86,7 +90,10 @@ class Window(QMainWindow):
   self.awake_toggle.toggled.connect(self.sync_awake)
   self.remote_auto=QCheckBox('Подключаться при запуске'); settings_box.addWidget(self.remote_auto)
   from PySide6.QtCore import QSettings
-  self.preferences=QSettings('PhotoFinder','PhotoFinder Pro'); self.remote_auto.setChecked(self.preferences.value('remote_auto',False,type=bool)); self.remote_auto.toggled.connect(lambda checked:self.preferences.setValue('remote_auto',checked))
+  self.preferences=QSettings('PhotoFinder','PhotoFinder Pro');
+  for fn,checkbox in self.sources:
+   key='source/'+fn.__name__; checkbox.setChecked(self.preferences.value(key,True,type=bool)); checkbox.toggled.connect(lambda checked,k=key:self.preferences.setValue(k,checked))
+  self.remote_auto.setChecked(self.preferences.value('remote_auto',False,type=bool)); self.remote_auto.toggled.connect(lambda checked:self.preferences.setValue('remote_auto',checked))
   self.awake_toggle.setChecked(self.preferences.value('remote_awake',False,type=bool)); self.awake_toggle.toggled.connect(lambda checked:self.preferences.setValue('remote_awake',checked))
   theme=QComboBox(); theme.addItems(['Тёмная','Светлая','Системная']); theme.setCurrentIndex(self.preferences.value('theme',0,type=int)); settings_box.addWidget(QLabel('Оформление')); settings_box.addWidget(theme)
   theme.currentIndexChanged.connect(self.apply_theme); self.apply_theme(theme.currentIndex())
@@ -390,7 +397,7 @@ class Window(QMainWindow):
  def research(self):
   queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]
   if not queries:return
-  dialog=QDialog(self); dialog.setWindowTitle('Поиск в открытых источниках'); dialog.resize(650,420)
+  dialog=QDialog(self); dialog.setWindowTitle('Поиск в открытых источниках'); dialog.resize(650,500)
   layout=QVBoxLayout(dialog); layout.addWidget(QLabel('Выберите запрос. Ссылки открываются в браузере; загрузка вручную.'))
   combo=QComboBox(); combo.addItems(queries); layout.addWidget(combo)
   for idx,(name,url) in enumerate(e.browser_links(queries[0])):
@@ -402,8 +409,9 @@ class Window(QMainWindow):
   self.chat_id=None; self.chat_name=None
   self.query.clear(); self.gallery.clear(); self.results.clear(); self.log.clear(); self.last_queries=[]; e.seen.clear(); self.progress.setValue(0); self.status.setText('Готов к поиску'); self.query.setFocus()
  def search(self):
-  queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources]
-  if not queries or not sources: QMessageBox.warning(self,'Поиск','Введите поисковый запрос.');return
+  queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources if c.isChecked() or self.remote_job is not None]
+  if not queries: QMessageBox.warning(self,'Поиск','Введите поисковый запрос.');return
+  if not sources: QMessageBox.warning(self,'Поиск','Выберите хотя бы один источник в настройках.');return
   lo,hi=[x.value() for x in self.years]
   if lo>hi:QMessageBox.warning(self,'Поиск','Проверьте диапазон лет.');return
   if self.running or not self.go.isEnabled():return

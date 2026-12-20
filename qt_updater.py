@@ -1,6 +1,6 @@
 import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pathlib, os
 import certifi, sys, shutil, urllib.error, time
-VERSION='0.10.1'
+VERSION='0.11.0'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
 RAW='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/'
 def fetch(name,ref,fresh=False):

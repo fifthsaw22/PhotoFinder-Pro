@@ -1,10 +1,10 @@
 {
-  "version": "0.12.0",
-  "commit": "6dfafca675302145a6f5fc5e9726e43cbdb49043",
+  "version": "0.13.0",
+  "commit": "8c7bc54855bde6b3239ba057504d32a062b54b8f",
   "sha256": {
     "engine.py": "832205a97bcb7f08f6b7b645ec85704e0222ac4d873e5ffedbc63f11aa5e7dcc",
-    "qt_app.py": "42e9c15a6c2aa6c85a315d1ea1ba45a03cca98fe5d0269a93a50d64f7c984f3a",
-    "qt_updater.py": "e68dd593e8865c066091cc2a4296993c105f24c7c743275ef4c3a286814a9640",
+    "qt_app.py": "b64a2b5668f96aeb882e371cf52ea3a56a67097e613f66916e3d24598da3cb80",
+    "qt_updater.py": "8bb49b065de399189f6e0de21d62d6c1b5891b7569fed8a96bec12d53a91f759",
     "remote_agent.py": "44229d65cb56f34face59fa8f44007cd18bb1ed23e8b2694a5795baefe7427b0"
   }
 }

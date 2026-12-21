@@ -357,6 +357,35 @@ def index_link(link):
    except (ValueError,UnicodeError):return ''
  return link if p.urlsplit(link).scheme in ('http','https') else ''
 
+def bing_html_items(q,domain):
+ from html.parser import HTMLParser
+ import xml.etree.ElementTree as ET
+ class Results(HTMLParser):
+  def __init__(self):
+   super().__init__();self.heading=False;self.link=None;self.rows=[]
+  def handle_starttag(self,tag,attrs):
+   if tag=='h2':self.heading=True
+   if tag=='a' and self.heading:self.link=[dict(attrs).get('href',''),'']
+  def handle_data(self,data):
+   if self.link is not None:self.link[1]+=data
+  def handle_endtag(self,tag):
+   if tag=='a' and self.link is not None:
+    self.rows.append(self.link);self.link=None
+   if tag=='h2':self.heading=False
+ html=get('https://www.bing.com/search?'+p.urlencode({'q':q,'setlang':'ru','cc':'ru'})).decode('utf-8',errors='replace')
+ if re.search(r'<title>[^<]*(?:captcha|challenge|verify you are human)',html,re.I):return []
+ parser=Results();parser.feed(html)
+ items=[]
+ for href,title in parser.rows:
+  link=index_link(href)
+  host=p.urlsplit(link).hostname or ''
+  if not (host==domain or host.endswith('.'+domain)):continue
+  item=ET.Element('item')
+  ET.SubElement(item,'link').text=link
+  ET.SubElement(item,'title').text=title
+  items.append(item)
+ return items
+
 def public_pages(s,domains):
  import xml.etree.ElementTree as ET
  from html import unescape
@@ -373,8 +402,13 @@ def public_pages(s,domains):
   except Exception as ex:
    Q.put(('log',f'Индекс {domain}: {ex}'));continue
   items=root.findall('.//item')
+  if not any((p.urlsplit(index_link(item.findtext('link',''))).hostname or '')==domain or (p.urlsplit(index_link(item.findtext('link',''))).hostname or '').endswith('.'+domain) for item in items):
+   try:
+    items=items+bing_html_items(q,domain)
+   except InterruptedError:raise
+   except Exception as ex:Q.put(('log',f'HTML индекс {domain}: {ex}'))
   wrong=0; unrelated=0; opened=0; images=0
-  for item in items[:10]:
+  for item in items[:20]:
    if cancelled():return
    link=index_link(item.findtext('link',''))
    host=p.urlsplit(link).hostname or ''

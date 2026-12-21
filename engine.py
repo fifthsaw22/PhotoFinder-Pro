@@ -182,6 +182,7 @@ def source_batch(source,candidates,budget,quota,s,w,h,strict,words,lo,hi,query_d
 
 def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009):
  from concurrent.futures import ThreadPoolExecutor
+ yandex_blocked.clear()
  try:
   if not queries or not sources:return
   sources=list(dict.fromkeys(sources))
@@ -262,7 +263,26 @@ def page_images(url):
    if tag=='title':self.in_title=True
    if tag=='meta' and a.get('property','') in ('og:image','og:image:url'):
     self.images.append((a.get('content',''),''))
-   if tag=='img':self.images.append((a.get('data-original') or a.get('data-lazy-src') or a.get('data-src') or a.get('src',''),a.get('alt','')))
+   if tag in ('img','source'):
+    if tag=='source' and a.get('type','').startswith('video/'):return
+    alt=a.get('alt','')
+    if alt.strip().lower() in ('opera','firefox','chrome','safari','edge'):return
+    candidates=[]
+    for field in ('data-srcset','data-lazy-srcset','srcset'):
+     for item in (a.get(field) or '').split(','):
+      bits=item.strip().split()
+      if not bits:continue
+      try:score=float(bits[-1][:-1])*(1000 if bits[-1].endswith('x') else 1) if len(bits)>1 else 0
+      except ValueError:score=0
+      candidates.append((score,bits[0]))
+    src=a.get('data-original') or a.get('data-lazy-src') or a.get('data-src') or ''
+    if candidates:src=max(candidates)[1]
+    src=src or a.get('src','')
+    if not candidates and not any(a.get(k) for k in ('data-original','data-lazy-src','data-src')):
+     try:
+      if int(a.get('width') or 999)<100 or int(a.get('height') or 999)<100:return
+     except ValueError:pass
+    if src:self.images.append((src,alt))
   def handle_endtag(self,tag):
    if tag=='title':self.in_title=False
   def handle_data(self,data):
@@ -371,7 +391,9 @@ def public_pages(s,domains):
    except InterruptedError:raise
    except Exception as ex:Q.put(('log',f'Страница {host}: {ex}'))
   Q.put(('log',f'Индекс {domain}: записей {len(items)}, чужой домен {wrong}, нерелевантные {unrelated}, открыто {opened}, изображений {images}'))
+yandex_blocked=threading.Event()
 def yandex_pages(s,domains):
+ if yandex_blocked.is_set():return
  from html.parser import HTMLParser
  class Links(HTMLParser):
   def __init__(self):
@@ -381,11 +403,12 @@ def yandex_pages(s,domains):
     href=dict(attrs).get('href','')
     if href.startswith(('https://','http://')):self.links.append(href)
  for domain in domains:
-  if cancelled():return
+  if cancelled() or yandex_blocked.is_set():return
   query=contextual(s)+' site:'+domain
   try:
    html=get('https://yandex.ru/search/?'+p.urlencode({'text':query})).decode('utf-8',errors='replace')
    if re.search(r'showcaptcha|smartcaptcha|captcha-container',html,re.I):
+    yandex_blocked.set()
     Q.put(('log','Яндекс: требуется проверка в браузере; автоматический поиск остановлен'));return
    parser=Links();parser.feed(html)
    links=list(dict.fromkeys(x for x in parser.links if (p.urlsplit(x).hostname or '')==domain or (p.urlsplit(x).hostname or '').endswith('.'+domain)))

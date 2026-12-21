@@ -142,13 +142,13 @@ def valid_candidate(url,title,query,strict,lo,hi):
 def source_batch(source,candidates,budget,quota,s,w,h,strict,words,lo,hi,query_done):
  # Only one thread may consume a particular generator at a time.
  task_local.cancel=query_done
- accepted=0
+ accepted=0; scanned=0; rejected=0; small=0; duplicates=0
  try:
   if cancelled():return 'done'
   while accepted<budget and not cancelled():
-   url,link,license,title=next(candidates)
+   url,link,license,title=next(candidates); scanned+=1
    if cancelled():break
-   if not valid_candidate(url,title,words or s,strict,lo,hi):continue
+   if not valid_candidate(url,title,words or s,strict,lo,hi):rejected+=1;continue
    try:
     data=get(url)
     if cancelled():break
@@ -157,13 +157,13 @@ def source_batch(source,candidates,budget,quota,s,w,h,strict,words,lo,hi,query_d
      im=original.convert('RGB')
     im.thumbnail((1920,1920))
     if im.width<w or im.height<h:
-     Q.put(('log',f'Маленькое изображение: {title} ({im.width}x{im.height})'));continue
+     small+=1; Q.put(('log',f'Маленькое изображение: {title} ({im.width}x{im.height})'));continue
     px=list(im.resize((9,8)).convert('L').getdata())
     key=sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8))
     # Admission and queue insertion are atomic across all source workers.
     with result_lock:
      if cancelled() or len(seen)>=quota:return 'done'
-     if any((key^k).bit_count()<=4 for k in seen):continue
+     if any((key^k).bit_count()<=4 for k in seen):duplicates+=1;continue
      seen.add(key);Q.put(('image',(im,url,link,license,title,s)))
      accepted+=1
      if len(seen)>=quota:query_done.set()
@@ -176,7 +176,9 @@ def source_batch(source,candidates,budget,quota,s,w,h,strict,words,lo,hi,query_d
   Q.put(('log',source.__name__+': '+str(ex)))
   return 'blocked' if ex.code in (401,403,429) else 'done'
  except Exception as ex:Q.put(('log',source.__name__+': '+str(ex)));return 'done'
- finally:task_local.cancel=None
+ finally:
+  Q.put(('log',f'{source.__name__}: просмотрено {scanned}, принято {accepted}, фильтр {rejected}, размер {small}, дубликаты {duplicates}'))
+  task_local.cancel=None
 
 def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009):
  from concurrent.futures import ThreadPoolExecutor
@@ -218,7 +220,9 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
 # Context aliases for the documentary test corpus; not identity verification.
 ALIASES={'тяп-ляп':'Тяп-ляп ОПГ Казань','сергей антипов':'Сергей Антипов Тяп-ляп Казань','хади такташ':'Хади Такташ ОПГ Казань','радик галиакберов':'Радик Галиакберов Раджа ОПГ','сергей тимофеев':'Сергей Тимофеев Сильвестр Ореховская ОПГ'}
 def contextual(q):
- return ALIASES.get(q.strip().lower(),q)
+ key=re.sub(r'\bопг\b',' ',q.lower().replace('ё','е'))
+ key=' '.join(re.sub(r'[«»"“”]','',key).split())
+ return ALIASES.get(key,q)
 def browser_links(q):
  q=contextual(q)
  enc=lambda x:p.quote_plus(x)
@@ -303,6 +307,7 @@ def public_pages(s,domains):
  else:
   root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss'})))
   cache_write(page_search_cache,q,root,128)
+ Q.put(('log',f'Индекс {", ".join(domains)}: {len(root.findall(".//item"))} записей RSS'))
  for item in root.findall('.//item')[:15]:
   link=item.findtext('link',''); host=p.urlsplit(link).hostname or ''
   if not any(host==d or host.endswith('.'+d) for d in domains):continue
@@ -319,7 +324,8 @@ def historical_press(s):
 def telegram(s):
  yield from public_pages(s,('t.me',))
 def variants(s):
- return list(dict.fromkeys([contextual(s),s]))
+ base=contextual(s)
+ return list(dict.fromkeys([base,s]+([re.sub(r'\bОПГ\b','',base,flags=re.I).strip()] if base!=s else [])))
 
 def social_archives(s):
  yield from public_pages(s,('ok.ru','dzen.ru'))

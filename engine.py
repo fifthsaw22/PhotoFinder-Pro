@@ -219,10 +219,33 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
 
 # Context aliases for the documentary test corpus; not identity verification.
 ALIASES={'тяп-ляп':'Тяп-ляп ОПГ Казань','сергей антипов':'Сергей Антипов Тяп-ляп Казань','хади такташ':'Хади Такташ ОПГ Казань','радик галиакберов':'Радик Галиакберов Раджа ОПГ','сергей тимофеев':'Сергей Тимофеев Сильвестр Ореховская ОПГ'}
+# Documentary research vocabulary: search hints, not verified photo attribution.
+GROUPS={
+ 'Казань': [('Тяп-ляп','тяп ляп'),('Хади Такташ','хадитакташ'),('Жилка',),('Севастопольские','севастопольская','севастопольское'),('Борисково','борисковские'),('Перваки','перваковская'),('Квартала','кварталовские'),('Низы','низовские')],
+ 'Москва': [('Ореховская','ореховские','ореховское'),('Солнцевская','солнцевские','солнцевское'),('Медведковская','медведковские'),('Измайловская','измайловские'),('Коптевская','коптевские'),('Бауманская','бауманские'),('Таганская','таганские'),('Люберецкая','люберецкие')],
+ 'Санкт-Петербург': [('Тамбовская','тамбовские'),('Малышевская','малышевские'),('Великолукская','великолукские')],
+ 'Екатеринбург': [('Уралмаш','уралмашевская'),('Центровые','центровская')],
+ 'Тольятти': [('Волговская','волговские'),('Купеевская','купеевские'),('Напарниковская','напарниковские')],
+ 'Рязань': [('Слоновская','слоны')],
+ 'Самара': [('Законовская','законовские')],
+ 'Кущёвская': [('Цапковская','цапки')],
+ 'Комсомольск-на-Амуре': [('Общак',)],
+ 'Новосибирск': [('Труновская','труновские')]
+}
+def group_key(q):
+ q=re.sub(r'\b(?:опг|группировка|группировки|фото|архив|архивные|фотографии)\b',' ',q.lower().replace('ё','е'))
+ return ' '.join(re.findall(r'[а-яa-z0-9]+',q))
+def group_context(q):
+ key=group_key(q)
+ for city,groups in GROUPS.items():
+  for names in groups:
+   if key in {group_key(n) for n in names} or key in {group_key(n+' '+city) for n in names}:
+    return names[0],city
+ return None
 def contextual(q):
- key=re.sub(r'\bопг\b',' ',q.lower().replace('ё','е'))
- key=' '.join(re.sub(r'[«»"“”]','',key).split())
- return ALIASES.get(key,q)
+ group=group_context(q)
+ if group:return group[0]+' ОПГ '+group[1]
+ return ALIASES.get(group_key(q),q)
 def browser_links(q):
  q=contextual(q)
  enc=lambda x:p.quote_plus(x)
@@ -325,7 +348,11 @@ def telegram(s):
  yield from public_pages(s,('t.me',))
 def variants(s):
  base=contextual(s)
- return list(dict.fromkeys([base,s]+([re.sub(r'\bОПГ\b','',base,flags=re.I).strip()] if base!=s else [])))
+ group=group_context(s)
+ if group:
+  name,city=group
+  return list(dict.fromkeys([base,name+' '+city+' архивные фото',s,name+' группировка '+city]))
+ return list(dict.fromkeys([base,s]))
 
 def social_archives(s):
  yield from public_pages(s,('ok.ru','dzen.ru'))

@@ -111,14 +111,20 @@ class Window(QMainWindow):
   self.selection_label=QLabel(''); self.selection_label.setObjectName('muted'); self.selection_label.setMinimumWidth(95); gallery_bar.addWidget(self.selection_label)
   gallery_bar.addStretch()
   self.save_selected=QPushButton('↓ Выбранные'); self.save_selected.clicked.connect(lambda:self.save(False)); gallery_bar.addWidget(self.save_selected)
-  allsave=QPushButton('↓ Все'); allsave.clicked.connect(lambda:self.save(True)); gallery_bar.addWidget(allsave)
+  allsave=QPushButton('↓ Все'); allsave.setToolTip('Экспортировать все фотографии чата, независимо от фильтра'); allsave.clicked.connect(lambda:self.save(True)); gallery_bar.addWidget(allsave)
   self.result_controls=[self.selection_label,self.save_selected,allsave]
+  filter_row=QHBoxLayout(); filter_row.setSpacing(8); main.addLayout(filter_row)
+  self.topic_filter=QComboBox(); self.topic_filter.addItem('Все темы',None); self.topic_filter.setMinimumContentsLength(12); self.topic_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon); self.topic_filter.setMaximumWidth(360); filter_row.addWidget(self.topic_filter)
+  self.caption_filter=QCheckBox('Только с подписью'); self.caption_filter.setToolTip('Наличие подписи источника не подтверждает личность, дату или права.'); filter_row.addWidget(self.caption_filter)
+  self.visible_count=QLabel(''); self.visible_count.setObjectName('muted'); filter_row.addWidget(self.visible_count); filter_row.addStretch()
+  self.result_controls.extend([self.topic_filter,self.caption_filter,self.visible_count])
   self.gallery_buttons=QButtonGroup(self); self.gallery_buttons.setExclusive(True); self.mode_buttons={}
   for label,mode in [('Сетка',QListWidget.ViewMode.IconMode),('Список',QListWidget.ViewMode.ListMode)]:
    btn=QPushButton(label); btn.setObjectName('segment'); btn.setCheckable(True); self.gallery_buttons.addButton(btn); self.mode_buttons[mode]=btn; btn.clicked.connect(lambda checked=False,m=mode:self.gallery_mode(m)); gallery_bar.addWidget(btn); self.result_controls.append(btn)
   self.gallery=GalleryWidget(); self.gallery.setObjectName('gallery'); self.gallery.setResizeMode(QListWidget.ResizeMode.Adjust); self.gallery.setMovement(QListWidget.Movement.Static); self.gallery.setLayoutMode(QListWidget.LayoutMode.Batched); self.gallery.setBatchSize(48)
   self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.gallery.setWordWrap(True); self.gallery.setMouseTracking(True); self.gallery.setTextElideMode(Qt.TextElideMode.ElideRight)
   main.addWidget(self.gallery,1); self.gallery.itemDoubleClicked.connect(self.preview); self.gallery.itemSelectionChanged.connect(self.update_selection)
+  self.topic_filter.currentIndexChanged.connect(self.filter_gallery); self.caption_filter.toggled.connect(self.filter_gallery)
   self.gallery_mode(QListWidget.ViewMode.ListMode if self.preferences.value('gallery_mode','grid')=='list' else QListWidget.ViewMode.IconMode)
   self.preview_shortcut=QShortcut(QKeySequence(Qt.Key.Key_Space),self.gallery); self.preview_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut); self.preview_shortcut.activated.connect(lambda:self.preview(self.gallery.currentItem()))
   self.welcome=QWidget(); welcome_layout=QVBoxLayout(self.welcome); welcome_layout.setAlignment(Qt.AlignmentFlag.AlignCenter); welcome_layout.setSpacing(12)
@@ -200,6 +206,21 @@ class Window(QMainWindow):
   needle=self.chat_filter.text().strip().casefold()
   for i in range(self.history_list.count()):
    item=self.history_list.item(i); item.setHidden(needle not in item.text().casefold())
+ def reset_gallery_filters(self):
+  self.topic_filter.blockSignals(True); self.topic_filter.clear(); self.topic_filter.addItem('Все темы',None); self.topic_filter.blockSignals(False)
+  self.caption_filter.setChecked(False); self.visible_count.clear()
+ def filter_item(self,item):
+  row=self.results[item.data(Qt.ItemDataRole.UserRole)]; selected_topic=self.topic_filter.currentData()
+  visible=(selected_topic is None or row[5]==selected_topic) and (not self.caption_filter.isChecked() or e.has_caption(row[4]))
+  if not visible:item.setSelected(False)
+  item.setHidden(not visible)
+ def filter_gallery(self,*args):
+  for i in range(self.gallery.count()):self.filter_item(self.gallery.item(i))
+  self.update_visible_count(); self.update_selection()
+ def update_visible_count(self):
+  if self.topic_filter.currentIndex()==0 and not self.caption_filter.isChecked():self.visible_count.clear();return
+  visible=sum(not self.gallery.item(i).isHidden() for i in range(self.gallery.count()))
+  self.visible_count.setText(f'{visible} из {len(self.results)}')
  def update_selection(self):
   count=len(self.gallery.selectedItems()); self.selection_label.setText('Выбрано: '+str(count) if count else '')
   self.save_selected.setEnabled(bool(count) and not self.running)
@@ -246,7 +267,7 @@ class Window(QMainWindow):
    with zipfile.ZipFile(self.chat_dir/(ident+'.pfp')) as z:
     data=json.loads(z.read('project.json'))
     rows=[(Image.open(io.BytesIO(z.read(f'images/{i}.png'))).convert('RGB'),*row) for i,row in enumerate(data['rows'])]
-   self.chat_id=ident; self.chat_name=data['name']; self.results.clear(); self.gallery.clear(); e.seen.clear()
+   self.chat_id=ident; self.chat_name=data['name']; self.results.clear(); self.gallery.clear(); self.reset_gallery_filters(); e.seen.clear()
    self.query.setPlainText(data['query']); self.last_queries=data['queries']
    for row in rows:
     px=list(row[0].resize((9,8)).convert('L').getdata()); e.seen.add(sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8)))
@@ -285,7 +306,7 @@ class Window(QMainWindow):
    try:
     (self.chat_dir/(ident+'.pfp')).unlink()
     if ident==self.chat_id:
-     self.chat_id=None; self.chat_name=None; self.results.clear(); self.gallery.clear(); self.query.clear(); self.last_queries=[]; e.seen.clear()
+     self.chat_id=None; self.chat_name=None; self.results.clear(); self.gallery.clear(); self.reset_gallery_filters(); self.query.clear(); self.last_queries=[]; e.seen.clear()
     self.refresh_history()
    except OSError as ex:QMessageBox.warning(self,'Чат',str(ex))
  def gallery_mode(self,mode):
@@ -335,7 +356,7 @@ class Window(QMainWindow):
      im=Image.open(io.BytesIO(z.read(key)))
      if im.width*im.height>16000000:raise ValueError('Слишком большое изображение')
      rows.append((im.convert('RGB'),*row))
-   self.chat_id=None; self.chat_name=None; self.results.clear(); self.gallery.clear(); e.seen.clear(); self.query.setPlainText(data['query']); self.last_queries=data['queries']
+   self.chat_id=None; self.chat_name=None; self.results.clear(); self.gallery.clear(); self.reset_gallery_filters(); e.seen.clear(); self.query.setPlainText(data['query']); self.last_queries=data['queries']
    for row in rows:
     px=list(row[0].resize((9,8)).convert('L').getdata()); e.seen.add(sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8)))
     e.Q.put(('image',row))
@@ -395,7 +416,7 @@ class Window(QMainWindow):
     self.remote_pending=False
     self.remote_job=(issue['number'],job)
     if not self.persist_chat():self.remote_job=None;continue
-    self.chat_id=None; self.chat_name=None; self.results.clear(); self.gallery.clear(); self.last_queries=[]; e.seen.clear()
+    self.chat_id=None; self.chat_name=None; self.results.clear(); self.gallery.clear(); self.reset_gallery_filters(); self.last_queries=[]; e.seen.clear()
     self.query.setPlainText('\n'.join(job['queries']))
     self.fields[0].setValue(job['limit']); self.fields[1].setValue(job['min_width']); self.fields[2].setValue(job['min_height'])
     self.strict.setChecked(job['strict']); self.years[0].setValue(job['year_from']); self.years[1].setValue(job['year_to'])
@@ -516,7 +537,7 @@ class Window(QMainWindow):
   if self.running:return
   if not self.go.isEnabled() or not self.persist_chat():return
   self.chat_id=None; self.chat_name=None
-  self.query.clear(); self.gallery.clear(); self.results.clear(); self.log.clear(); self.last_queries=[]; e.seen.clear(); self.progress.setRange(0,1); self.progress.setValue(0); self.status.setText('Готов к поиску'); self.query.setFocus()
+  self.query.clear(); self.gallery.clear(); self.reset_gallery_filters(); self.results.clear(); self.log.clear(); self.last_queries=[]; e.seen.clear(); self.progress.setRange(0,1); self.progress.setValue(0); self.status.setText('Готов к поиску'); self.query.setFocus()
  def search(self):
   if self.running or not self.go.isEnabled():return
   queries=[x.strip() for x in self.query.toPlainText().splitlines() if x.strip()]; sources=[f for f,c in self.sources if c.isChecked() or self.remote_job is not None]
@@ -566,10 +587,12 @@ class Window(QMainWindow):
    if kind=='image':
     im=val[0].copy(); im.thumbnail((300,200)); buf=io.BytesIO(); im.convert('RGB').save(buf,format='JPEG',quality=88)
     pix=QPixmap(); pix.loadFromData(buf.getvalue())
-    title=str(val[4]).strip() or 'Без подписи'; short=title[:65]+('…' if len(title)>65 else '')
+    title=str(val[4] or '').strip() or 'Без подписи'; short=title[:65]+('…' if len(title)>65 else '')
     item=QListWidgetItem(QIcon(pix),short+'\n'+str(val[0].width)+' × '+str(val[0].height))
     item.setToolTip(title+'\n'+str(val[3])+'\n'+str(val[2])+'\nСовпадение подписи: '+str(e.relevance(val[5],val[4]))+'%')
     item.setData(Qt.ItemDataRole.UserRole,len(self.results)); self.results.append(val); self.gallery.addItem(item)
+    if self.topic_filter.findData(val[5])<0:self.topic_filter.addItem(str(val[5])[:80],val[5])
+    self.filter_item(item); self.update_visible_count()
     if self.progress.maximum()==0:self.progress.setRange(0,max(1,self._progress_limit))
     self.progress.setValue(len(self.results))
     self.status.setText(f'Найдено: {len(self.results)}' if not e.stop.is_set() else 'Останавливаю поиск…')
@@ -581,13 +604,14 @@ class Window(QMainWindow):
      for item in items:
       self.gallery.addItem(item); item.setSelected(item.data(Qt.ItemDataRole.UserRole) in selected)
     finally:self.gallery.setUpdatesEnabled(True)
+    self.filter_gallery()
     self.running=False; self.go.setEnabled(True); self.clear_button.setEnabled(True); self.import_button.setEnabled(True); self.stop_button.setEnabled(True); stopped=bool(val and val.get('stopped')); self.status.setText(('Поиск остановлен: ' if stopped else 'Поиск завершён: ')+str(len(self.results))); self.persist_chat(); self.remote_complete(stopped)
    else:self.log.appendPlainText(str(val))
   self.refresh_ui()
  def preview(self,item):
-  if item is None:return
+  if item is None or item.isHidden():return
   # Snapshot the current order so an incoming search batch cannot change navigation.
-  ids=[self.gallery.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.gallery.count())]
+  ids=[self.gallery.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.gallery.count()) if not self.gallery.item(i).isHidden()]
   if not ids:return
   index=ids.index(item.data(Qt.ItemDataRole.UserRole))
   rows=[self.results[i] for i in ids]
@@ -610,7 +634,7 @@ class Window(QMainWindow):
    index=max(0,min(len(rows)-1,index+delta))
    im,url,link,lic,title,query=rows[index]; address=str(link or url)
    image=im.copy(); image.thumbnail((2200,1600)); buf=io.BytesIO(); image.save(buf,format='PNG'); pix=QPixmap(); pix.loadFromData(buf.getvalue()); photo.set_source(pix)
-   label.setText(str(title) or 'Без подписи'); info.setText(f'{im.width} × {im.height}  ·  Лицензия: {lic}\nЗапрос: {query}\nИсточник: {address[:200]}'+('…' if len(address)>200 else ''))
+   label.setText(str(title or '').strip() or 'Без подписи'); info.setText(f'{im.width} × {im.height}  ·  Лицензия: {lic}\nЗапрос: {query}\nИсточник: {address[:200]}'+('…' if len(address)>200 else ''))
    info.setToolTip(address); counter.setText(f'{index+1} / {len(rows)}')
    prev.setEnabled(index>0); next_button.setEnabled(index<len(rows)-1); source.setEnabled(QUrl(address).scheme() in ('http','https')); copy.setEnabled(bool(address)); copy.setText('Копировать ссылку')
   def copy_link():
@@ -637,7 +661,7 @@ class Window(QMainWindow):
   lines=['PhotoFinder Pro — отчёт по темам','Подпись источника не гарантирует достоверность или право использования.','']
   for q in queries:
    matches=[r for r in rows if r[5]==q]
-   captioned=sum(not str(r[4]).startswith('Без подписи') for r in matches)
+   captioned=sum(e.has_caption(r[4]) for r in matches)
    lines.append(f'{q}: {len(matches)} фото, с подписью {captioned}, без подписи {len(matches)-captioned}')
    if not matches:lines.append('  Нужен ручной архивный поиск или историческая реконструкция YouGen.')
   return '\n'.join(lines)+'\n'
@@ -647,6 +671,7 @@ class Window(QMainWindow):
   copy=QPushButton('Копировать отчёт');copy.clicked.connect(lambda:QApplication.clipboard().setText(report.toPlainText()));layout.addWidget(copy)
   dialog.exec()
  def save(self,all_items):
+  if self.running:return
   rows=self.results if all_items else [self.results[i.data(Qt.ItemDataRole.UserRole)] for i in self.gallery.selectedItems()]
   if not rows:return
   folder=QFileDialog.getExistingDirectory(self,'Папка для фотографий')
@@ -661,7 +686,7 @@ class Window(QMainWindow):
     for i,(im,url,link,lic,title,s) in enumerate(rows,1):
      name=f'{i:04d}.jpg'; im.save(dest/name,quality=94); writer.writerow([name,title,s,link,url,lic])
    (dest/'coverage.txt').write_text(self.coverage_text(rows),encoding='utf-8')
-   QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}\\n{dest}')
+   QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}\n{dest}')
   except Exception as ex: QMessageBox.critical(self,'Ошибка',str(ex))
  def closeEvent(self,event):
   if self.running:

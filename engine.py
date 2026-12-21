@@ -259,11 +259,14 @@ def page_images(url):
  if p.urlsplit(url).scheme not in ('http','https'):raise ValueError('Нужна ссылка HTTP/HTTPS')
  class Parser(HTMLParser):
   def __init__(self):
-   super().__init__(); self.images=[]; self.title=''; self.in_title=False
+   super().__init__(); self.images=[]; self.title=''; self.in_title=False; self.figure=None; self.caption=False; self.caption_text=[]; self.anchor=''
   def handle_starttag(self,tag,attrs):
    a=dict(attrs)
    if tag=='title':self.in_title=True
-   if tag=='meta' and a.get('property','') in ('og:image','og:image:url'):
+   if tag=='figure':self.figure=len(self.images);self.caption_text=[]
+   if tag=='figcaption' and self.figure is not None:self.caption=True
+   if tag=='a':self.anchor=a.get('href','')
+   if tag=='meta' and a.get('property','') in ('og:image','og:image:url','og:image:secure_url'):
     self.images.append((a.get('content',''),''))
    if tag in ('img','source'):
     if tag=='source' and a.get('type','').startswith('video/'):return
@@ -284,11 +287,21 @@ def page_images(url):
      try:
       if int(a.get('width') or 999)<100 or int(a.get('height') or 999)<100:return
      except ValueError:pass
+    if tag=='img' and re.search(r'\.(?:jpe?g|png|webp)(?:[?#]|$)',self.anchor,re.I):src=self.anchor
     if src:self.images.append((src,alt))
   def handle_endtag(self,tag):
    if tag=='title':self.in_title=False
+   if tag=='a':self.anchor=''
+   if tag=='figcaption':self.caption=False
+   if tag=='figure' and self.figure is not None:
+    caption=' '.join(' '.join(self.caption_text).split())
+    if caption:
+     for i in range(self.figure,len(self.images)):
+      src,alt=self.images[i];self.images[i]=(src,caption if not alt else alt+' — '+caption)
+    self.figure=None;self.caption=False
   def handle_data(self,data):
    if self.in_title:self.title+=data
+   if self.caption:self.caption_text.append(data)
  parser=Parser(); parser.feed(get(url).decode('utf-8',errors='replace'))
  visited=set()
  for src,alt in parser.images:

@@ -101,22 +101,32 @@ def archive(s):
   ident=p.quote(ident,safe='')
   yield ('https://archive.org/services/img/'+ident,'https://archive.org/details/'+ident,a.get('licenseurl') or 'Unknown',a.get('title',''))
 def script_queries(text):
- # Extract literal names and dated context; never invent identities.
- found=[]
+ # Literal mentions only. Search hints are not photo attribution.
+ found={}
+ def add(q,score):
+  q=' '.join(q.split()).strip(' «»')
+  if not q:return
+  key=q.lower().replace('ё','е')
+  if key in found:found[key][1]+=1;return
+  found[key]=[q,1,score]
  for sentence in re.split(r'[\n.!?]+',text):
-  names=re.findall(r'\b[А-ЯЁ][а-яё]{2,}(?:\s+[А-ЯЁ][а-яё]{2,}){1,2}\b',sentence)
-  groups=re.findall(r'«([^»]{3,60})»',sentence)
-  years=re.findall(r'\b(?:19[7-9]\d|200\d)\b',sentence)
-  groups+=re.findall(r'\b[А-ЯЁ][а-яё]+(?:ская|ское|ские)\s+ОПГ\b',sentence)
-  for name in names+groups:
-   q=name.strip()
-   if q not in found:found.append(q)
-  if years and not names and not groups:
-   words=re.findall(r'[А-Яа-яЁё]{4,}',sentence)
-   if words:
-    q=' '.join(words[:5]+years[:1])
-    if q not in found:found.append(q)
- return found[:80]
+  sentence=sentence.strip()
+  if not sentence or re.match(r'^(?:глава|пролог|эпилог)\b',sentence,re.I):continue
+  normalized=group_key(sentence)
+  for city,groups in GROUPS.items():
+   for aliases in groups:
+    if any(re.search(r'\b'+re.escape(group_key(alias))+r'\b',normalized) for alias in aliases):
+     add(aliases[0]+' ОПГ '+city,4)
+  for name in re.findall(r'\b[А-ЯЁ][а-яё]{2,}(?:\s+[А-ЯЁ][а-яё]{2,}){1,2}\b',sentence):
+   add(name,3)
+  for name in re.findall(r'\b[А-ЯЁ][а-яё]+(?:ская|ское|ские)\s+ОПГ\b',sentence):
+   add(name,4)
+  years=re.findall(r'\b(?:19\d{2}|20[0-2]\d)\b',sentence)
+  if years:
+   for city in GROUPS:
+    if city.lower() in sentence.lower():add(city+' '+years[0],2)
+ ranked=sorted(found.values(),key=lambda row:(-row[2],-row[1]))
+ return [row[0] for row in ranked[:80]]
 def relevance(query,title):
  def tokens(value):
   return set(re.findall(r'[а-яa-z0-9]{3,}',str(value).lower().replace('ё','е')))

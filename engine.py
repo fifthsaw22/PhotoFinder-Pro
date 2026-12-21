@@ -363,7 +363,7 @@ def public_pages(s,domains):
  visited=set()
  for domain in domains:
   if cancelled():return
-  q=s+' site:'+domain
+  q=contextual(s)+' site:'+domain
   try:
    root=cache_read(page_search_cache,q)
    if root is None:
@@ -406,7 +406,7 @@ def yandex_pages(s,domains):
     if href.startswith(('https://','http://')):self.links.append(href)
  for domain in domains:
   if cancelled() or yandex_blocked.is_set():return
-  query=s+' site:'+domain
+  query=contextual(s)+' site:'+domain
   try:
    html=get('https://yandex.ru/search/?'+p.urlencode({'text':query})).decode('utf-8',errors='replace')
    if re.search(r'showcaptcha|smartcaptcha|captcha-container',html,re.I):
@@ -454,7 +454,7 @@ def variants(s):
  if group:
   name,city=group
   hints=GROUP_RESEARCH.get(name,('1990-е',))
-  return list(dict.fromkeys([base,name+' '+city+' архивные фото',name+' '+city+' '+hints[0]]+[person+' '+name+' '+city for person in hints[1:]]))
+  return list(dict.fromkeys([base,name+' '+city+' архивные фото',s,name+' группировка '+city,name+' '+city+' '+hints[0]]+[person+' '+name+' '+city for person in hints[1:]]))
  return list(dict.fromkeys([base,s]))
 
 def social_archives(s):

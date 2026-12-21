@@ -395,12 +395,28 @@ def historical_press(s):
  yield from public_pages(s,('tass.ru','rg.ru','gazeta.ru','realnoevremya.ru','business-gazeta.ru','kazan.aif.ru','mos.ru'))
 def telegram(s):
  yield from public_pages(s,('t.me',))
+# Research keywords only; names and dates require verification against source captions.
+GROUP_RESEARCH={
+ 'Тяп-ляп': ('1970-е', 'Сергей Антипов', 'Сергей Скрябин', 'Хантимиров'),
+ 'Хади Такташ': ('1990-е', 'Радик Галиакберов'),
+ 'Жилка': ('1990-е', 'Хайдар Закиров'),
+ 'Ореховская': ('1990-е', 'Сергей Тимофеев'),
+ 'Солнцевская': ('1990-е', 'Сергей Михайлов'),
+ 'Медведковская': ('1990-е', 'Олег Пылёв'),
+ 'Тамбовская': ('1990-е', 'Владимир Барсуков'),
+ 'Малышевская': ('1990-е', 'Александр Малышев'),
+ 'Уралмаш': ('1990-е', 'Александр Хабаров'),
+ 'Слоновская': ('1990-е', 'Вячеслав Ермолов'),
+ 'Цапковская': ('2000-е', 'Сергей Цапок'),
+ 'Общак': ('1990-е', 'Евгений Васин')
+}
 def variants(s):
  base=contextual(s)
  group=group_context(s)
  if group:
   name,city=group
-  return list(dict.fromkeys([base,name+' '+city+' архивные фото',s,name+' группировка '+city]))
+  hints=GROUP_RESEARCH.get(name,('1990-е',))
+  return list(dict.fromkeys([base,name+' '+city+' архивные фото',s,name+' группировка '+city,name+' '+city+' '+hints[0]]+[person+' '+name+' '+city for person in hints[1:]]))
  return list(dict.fromkeys([base,s]))
 
 def social_archives(s):

@@ -1,7 +1,7 @@
 import base64, json, ssl, urllib.request, re, hashlib, subprocess, tempfile, pathlib, os
 import urllib.parse
 import certifi, sys, shutil, urllib.error, time
-VERSION='0.12.0'
+VERSION='0.13.0'
 API='https://api.github.com/repos/fifthsaw22/PhotoFinder-Pro/contents/'
 RAW='https://raw.githubusercontent.com/fifthsaw22/PhotoFinder-Pro/'
 def dns_fetch(address,accept):

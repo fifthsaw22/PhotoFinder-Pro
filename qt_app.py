@@ -138,7 +138,7 @@ class Window(QMainWindow):
    act=QAction(name,self); act.setShortcut(QKeySequence(key)); act.triggered.connect(lambda checked=False,m=method:self.edit(m)); menu.addAction(act)
   history_action=QAction('История запросов',self); history_action.triggered.connect(self.history); view.addAction(history_action)
   projects=self.menuBar().addMenu('Проект')
-  for label,fn in [('Сохранить проект',self.save_project),('Открыть проект',self.open_project)]:
+  for label,fn in [('Сохранить проект',self.save_project),('Открыть проект',self.open_project),('Экспорт для VideoAssembler',lambda:self.save(True)),('Отчёт по темам',self.coverage_report)]:
    act=QAction(label,self); act.triggered.connect(fn); projects.addAction(act)
   remote_menu=self.menuBar().addMenu('Удалённое управление')
   remote_action=QAction('Подключить GitHub Remote',self); remote_action.triggered.connect(self.enable_remote); remote_menu.addAction(remote_action)
@@ -620,6 +620,20 @@ class Window(QMainWindow):
   for key,delta in [(Qt.Key.Key_Left,-1),(Qt.Key.Key_Right,1)]:
    shortcut=QShortcut(QKeySequence(key),dialog); shortcut.activated.connect(lambda d=delta:show_photo(d))
   show_photo(); dialog.exec()
+ def coverage_text(self,rows):
+  queries=list(dict.fromkeys(getattr(self,'last_queries',[])+[r[5] for r in rows]))
+  lines=['PhotoFinder Pro — отчёт по темам','Подпись источника не гарантирует достоверность или право использования.','']
+  for q in queries:
+   matches=[r for r in rows if r[5]==q]
+   captioned=sum(not str(r[4]).startswith('Без подписи') for r in matches)
+   lines.append(f'{q}: {len(matches)} фото, с подписью {captioned}, без подписи {len(matches)-captioned}')
+   if not matches:lines.append('  Нужен ручной архивный поиск или историческая реконструкция YouGen.')
+  return '\n'.join(lines)+'\n'
+ def coverage_report(self):
+  dialog=QDialog(self);dialog.setWindowTitle('Отчёт по темам');dialog.resize(680,460)
+  layout=QVBoxLayout(dialog); report=QPlainTextEdit();report.setReadOnly(True);report.setPlainText(self.coverage_text(self.results));layout.addWidget(report)
+  copy=QPushButton('Копировать отчёт');copy.clicked.connect(lambda:QApplication.clipboard().setText(report.toPlainText()));layout.addWidget(copy)
+  dialog.exec()
  def save(self,all_items):
   rows=self.results if all_items else [self.results[i.data(Qt.ItemDataRole.UserRole)] for i in self.gallery.selectedItems()]
   if not rows:return
@@ -634,7 +648,8 @@ class Window(QMainWindow):
     rows=sorted(rows,key=lambda row:order.get(row[5],9999))
     for i,(im,url,link,lic,title,s) in enumerate(rows,1):
      name=f'{i:04d}.jpg'; im.save(dest/name,quality=94); writer.writerow([name,title,s,link,url,lic])
-   QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}')
+   (dest/'coverage.txt').write_text(self.coverage_text(rows),encoding='utf-8')
+   QMessageBox.information(self,'Готово',f'Сохранено: {len(rows)}\\n{dest}')
   except Exception as ex: QMessageBox.critical(self,'Ошибка',str(ex))
  def closeEvent(self,event):
   if self.running:

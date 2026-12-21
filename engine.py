@@ -183,6 +183,7 @@ def source_batch(source,candidates,budget,quota,s,w,h,strict,words,lo,hi,query_d
 def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009):
  from concurrent.futures import ThreadPoolExecutor
  yandex_blocked.clear()
+ duck_blocked.clear()
  try:
   if not queries or not sources:return
   sources=list(dict.fromkeys(sources))
@@ -386,6 +387,44 @@ def bing_html_items(q,domain):
   items.append(item)
  return items
 
+duck_blocked=threading.Event()
+def duck_html_items(q,domain):
+ from html.parser import HTMLParser
+ import xml.etree.ElementTree as ET
+ if duck_blocked.is_set():return []
+ class Results(HTMLParser):
+  def __init__(self):
+   super().__init__();self.link=None;self.rows=[]
+  def handle_starttag(self,tag,attrs):
+   a=dict(attrs)
+   if tag=='a' and 'result__a' in a.get('class','').split():self.link=[a.get('href',''),'']
+  def handle_data(self,data):
+   if self.link is not None:self.link[1]+=data
+  def handle_endtag(self,tag):
+   if tag=='a' and self.link is not None:self.rows.append(self.link);self.link=None
+ try:
+  html=get('https://html.duckduckgo.com/html/?'+p.urlencode({'q':q})).decode('utf-8',errors='replace')
+ except InterruptedError:raise
+ except Exception as ex:
+  duck_blocked.set();Q.put(('log',f'DuckDuckGo: {ex}'));return []
+ if re.search(r'anomaly-modal|challenge-form|captcha-container',html,re.I):
+  duck_blocked.set();Q.put(('log','DuckDuckGo: требуется проверка; поиск остановлен'));return []
+ parser=Results();parser.feed(html)
+ items=[]
+ for href,title in parser.rows:
+  link=p.urljoin('https://html.duckduckgo.com/',href)
+  parts=p.urlsplit(link)
+  if parts.hostname in ('duckduckgo.com','html.duckduckgo.com','www.duckduckgo.com') and parts.path.startswith('/l/'):
+   link=p.parse_qs(parts.query).get('uddg',[''])[0]
+  parts=p.urlsplit(link);host=parts.hostname or ''
+  if parts.scheme not in ('http','https') or not (host==domain or host.endswith('.'+domain)):continue
+  item=ET.Element('item')
+  ET.SubElement(item,'link').text=link
+  ET.SubElement(item,'title').text=title
+  items.append(item)
+ Q.put(('log',f'DuckDuckGo {domain}: {len(items)} ссылок'))
+ return items
+
 def public_pages(s,domains):
  import xml.etree.ElementTree as ET
  from html import unescape
@@ -408,7 +447,9 @@ def public_pages(s,domains):
    except InterruptedError:raise
    except Exception as ex:Q.put(('log',f'HTML индекс {domain}: {ex}'))
   wrong=0; unrelated=0; opened=0; images=0
-  for item in items[:20]:
+  if not any((p.urlsplit(index_link(item.findtext('link',''))).hostname or '')==domain or (p.urlsplit(index_link(item.findtext('link',''))).hostname or '').endswith('.'+domain) for item in items):
+   items=items+duck_html_items(q,domain)
+  for item in items[:30]:
    if cancelled():return
    link=index_link(item.findtext('link',''))
    host=p.urlsplit(link).hostname or ''

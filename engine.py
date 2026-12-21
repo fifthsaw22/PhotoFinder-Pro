@@ -306,7 +306,7 @@ def import_pages(urls,limit,w,h):
 def rank_result(row):
  return (not str(row[4]).startswith('Без подписи'), relevance(archive_query(row[5],1980,2009)[0] or row[5],row[4]), min(row[0].width*row[0].height,2000000))
 
-CURATED_PAGES={'Тяп-ляп':('https://kam.business-gazeta.ru/article/617738',)}
+CURATED_PAGES={'Тяп-ляп':('https://kam.business-gazeta.ru/article/617738','https://realnoevremya.ru/articles/175070-fotomarafon-100-letie-tassr-osnovateli-gruppirovki-tyap-lyap-1970-e-gody')}
 def curated_pages(s):
  group=group_context(s)
  if not group:return
@@ -314,7 +314,7 @@ def curated_pages(s):
   if cancelled():return
   try:
    for row in page_images(link):
-    if not row[3].startswith('Без подписи') and relevance('Сергей Антипов Тяп-ляп',row[3])>=35:yield row
+    if not row[3].startswith('Без подписи') and any(relevance(hint,row[3])>=70 for hint in ('Тяп-ляп','Сергей Антипов','Сергей Скрябин','Хантимиров')):yield row
   except InterruptedError:raise
   except Exception as ex:Q.put(('log',f'Тематический источник: {ex}'))
 

@@ -349,7 +349,7 @@ def curated_pages(s):
   if cancelled():return
   try:
    for row in page_images(link):
-    if not row[3].startswith('Без подписи') and any(relevance(hint,row[3])>=70 for hint in ('Тяп-ляп','Сергей Антипов','Сергей Скрябин','Хантимиров')):yield row
+    if not row[3].startswith('Без подписи') and any(relevance(hint,row[3])>=70 for hint in (group[0],)+GROUP_RESEARCH.get(group[0],())[1:]):yield row
   except InterruptedError:raise
   except Exception as ex:Q.put(('log',f'Тематический источник: {ex}'))
 
@@ -533,6 +533,7 @@ GROUP_RESEARCH={
  'Тяп-ляп': ('1970-е', 'Сергей Антипов', 'Сергей Скрябин', 'Хантимиров'),
  'Хади Такташ': ('1990-е', 'Радик Галиакберов'),
  'Жилка': ('1990-е', 'Хайдар Закиров'),
+ 'Севастопольские': ('1990-е',),
  'Ореховская': ('1990-е', 'Сергей Тимофеев'),
  'Солнцевская': ('1990-е', 'Сергей Михайлов'),
  'Медведковская': ('1990-е', 'Олег Пылёв'),
@@ -548,8 +549,8 @@ def variants(s):
  group=group_context(s)
  if group:
   name,city=group
-  hints=GROUP_RESEARCH.get(name,('1990-е',))
-  return list(dict.fromkeys([base,name+' '+city+' архивные фото',s,name+' группировка '+city,name+' '+city+' '+hints[0]]+[person+' '+name+' '+city for person in hints[1:]]))
+  hints=GROUP_RESEARCH.get(name,())
+  return list(dict.fromkeys([base,name+' '+city+' архивные фото',s,name+' группировка '+city]+([name+' '+city+' '+hints[0]] if hints else [])+[person+' '+name+' '+city for person in hints[1:]]))
  return list(dict.fromkeys([base,s]))
 
 def social_archives(s):

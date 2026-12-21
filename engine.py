@@ -184,6 +184,7 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
  from concurrent.futures import ThreadPoolExecutor
  yandex_blocked.clear()
  duck_blocked.clear()
+ with index_attempts_lock:index_attempts.clear()
  try:
   if not queries or not sources:return
   sources=list(dict.fromkeys(sources))
@@ -425,6 +426,8 @@ def duck_html_items(q,domain):
  Q.put(('log',f'DuckDuckGo {domain}: {len(items)} ссылок'))
  return items
 
+index_attempts=set()
+index_attempts_lock=threading.Lock()
 def public_pages(s,domains):
  import xml.etree.ElementTree as ET
  from html import unescape
@@ -432,14 +435,17 @@ def public_pages(s,domains):
  for domain in domains:
   if cancelled():return
   q=contextual(s)+' site:'+domain
+  with index_attempts_lock:
+   if q in index_attempts:continue
+   index_attempts.add(q)
   try:
    root=cache_read(page_search_cache,q)
    if root is None:
     root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss','setlang':'ru','cc':'ru'})))
     cache_write(page_search_cache,q,root,128)
-  except (RateLimit,InterruptedError):raise
+  except InterruptedError:raise
   except Exception as ex:
-   Q.put(('log',f'Индекс {domain}: {ex}'));continue
+   Q.put(('log',f'Индекс {domain}: {ex}'));root=ET.Element('rss')
   items=root.findall('.//item')
   if not any((p.urlsplit(index_link(item.findtext('link',''))).hostname or '')==domain or (p.urlsplit(index_link(item.findtext('link',''))).hostname or '').endswith('.'+domain) for item in items):
    try:
@@ -458,6 +464,7 @@ def public_pages(s,domains):
     if wrong<2:Q.put(('log',f'Индекс {domain}: отклонён домен {host or "не определён"}'))
     wrong+=1;continue
    if link in visited:continue
+   if opened>=5:break
    context=unescape(item.findtext('title','')+' '+item.findtext('description',''))
    if relevance(s,context)<35:
     unrelated+=1;continue

@@ -307,6 +307,7 @@ def rank_result(row):
  return (not str(row[4]).startswith('Без подписи'), relevance(archive_query(row[5],1980,2009)[0] or row[5],row[4]), min(row[0].width*row[0].height,2000000))
 
 def news(s):
+ yield from yandex_pages(s,('kommersant.ru','aif.ru'))
  yield from public_pages(s,('kommersant.ru','aif.ru','lenta.ru','ria.ru'))
 
 def index_link(link):
@@ -357,7 +358,37 @@ def public_pages(s,domains):
    except InterruptedError:raise
    except Exception as ex:Q.put(('log',f'Страница {host}: {ex}'))
   Q.put(('log',f'Индекс {domain}: записей {len(items)}, чужой домен {wrong}, нерелевантные {unrelated}, открыто {opened}, изображений {images}'))
+def yandex_pages(s,domains):
+ from html.parser import HTMLParser
+ class Links(HTMLParser):
+  def __init__(self):
+   super().__init__();self.links=[]
+  def handle_starttag(self,tag,attrs):
+   if tag=='a':
+    href=dict(attrs).get('href','')
+    if href.startswith(('https://','http://')):self.links.append(href)
+ for domain in domains:
+  if cancelled():return
+  query=contextual(s)+' site:'+domain
+  try:
+   html=get('https://yandex.ru/search/?'+p.urlencode({'text':query})).decode('utf-8',errors='replace')
+   if re.search(r'showcaptcha|smartcaptcha|captcha-container',html,re.I):
+    Q.put(('log','Яндекс: требуется проверка в браузере; автоматический поиск остановлен'));return
+   parser=Links();parser.feed(html)
+   links=list(dict.fromkeys(x for x in parser.links if (p.urlsplit(x).hostname or '')==domain or (p.urlsplit(x).hostname or '').endswith('.'+domain)))
+   Q.put(('log',f'Яндекс {domain}: {len(links)} прямых ссылок'))
+   for link in links[:5]:
+    if cancelled():return
+    try:yield from page_images(link)
+    except InterruptedError:raise
+    except Exception as ex:Q.put(('log',f'Яндекс {domain}: {ex}'))
+  except InterruptedError:raise
+  except RateLimit as ex:
+   Q.put(('log',str(ex)));return
+  except Exception as ex:Q.put(('log',f'Яндекс {domain}: {ex}'));return
+
 def vk(s):
+ yield from yandex_pages(s,('vk.com','vk.ru'))
  yield from public_pages(s,('vk.com','vk.ru'))
 
 def historical_press(s):

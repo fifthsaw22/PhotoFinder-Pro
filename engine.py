@@ -118,7 +118,7 @@ def script_queries(text):
     if any(re.search(r'\b'+re.escape(group_key(alias))+r'\b',normalized) for alias in aliases):
      add(aliases[0]+' ОПГ '+city,4)
   for name in re.findall(r'\b[А-ЯЁ][а-яё]{2,}(?:\s+[А-ЯЁ][а-яё]{2,}){1,2}\b',sentence):
-   add(name,3)
+   if not group_context(name):add(name,3)
   for name in re.findall(r'\b[А-ЯЁ][а-яё]+(?:ская|ское|ские)\s+ОПГ\b',sentence):
    add(name,4)
   years=re.findall(r'\b(?:19\d{2}|20[0-2]\d)\b',sentence)
@@ -127,6 +127,10 @@ def script_queries(text):
     if city.lower() in sentence.lower():add(city+' '+years[0],2)
  ranked=sorted(found.values(),key=lambda row:(-row[2],-row[1]))
  return [row[0] for row in ranked[:80]]
+def has_caption(title):
+ value=str(title or "").strip()
+ return bool(value) and not value.casefold().startswith(("без подписи", "unknown"))
+
 def relevance(query,title):
  def tokens(value):
   return set(re.findall(r'[а-яa-z0-9]{3,}',str(value).lower().replace('ё','е')))
@@ -147,7 +151,7 @@ def valid_candidate(url,title,query,strict,lo,hi):
  if re.search(r'\b(?:кадр из|сериал\w*|кинофильм\w*|постер\w*|нейросеть|ai generated|film still|movie poster|tv series|fan art)\b',label):return False
  if re.search(r'\b(?:coat of arms|constituencies|flag of|map of|maps|postage stamp|postage stamps|banknote|passport|decree|diagram|heraldry|герб\w*|флаг\w*|карт[аы]|марка|почтовые марки|банкнот\w*|указ\w*|схема)\b',label) or p.urlsplit(url).path.lower().endswith(('.svg','.pdf','.gif','.djvu')):return False
  years=[int(y) for y in re.findall(r'\b(?:19\d{2}|20[0-2]\d)\b',label)]
- return not strict or (not str(title).startswith('Без подписи') and relevance(query,title)>=70 and (not years or any(lo<=y<=hi for y in years)))
+ return not strict or (has_caption(title) and relevance(query,title)>=70 and (not years or any(lo<=y<=hi for y in years)))
 
 def source_batch(source,candidates,budget,quota,s,w,h,strict,words,lo,hi,query_done):
  # Only one thread may consume a particular generator at a time.
@@ -194,6 +198,7 @@ def worker(queries,limit,w,h,sources,strict=False,start_year=1980,end_year=2009)
  from concurrent.futures import ThreadPoolExecutor
  yandex_blocked.clear()
  duck_blocked.clear()
+ bing_blocked.clear()
  with index_attempts_lock:index_attempts.clear()
  try:
   if not queries or not sources:return
@@ -293,11 +298,12 @@ def page_images(url):
     src=a.get('data-original') or a.get('data-lazy-src') or a.get('data-src') or ''
     if candidates:src=max(candidates)[1]
     src=src or a.get('src','')
-    if not candidates and not any(a.get(k) for k in ('data-original','data-lazy-src','data-src')):
+    linked=tag=='img' and bool(re.search(r'\.(?:jpe?g|png|webp)(?:[?#]|$)',self.anchor,re.I))
+    if not linked and not candidates and not any(a.get(k) for k in ('data-original','data-lazy-src','data-src')):
      try:
       if int(a.get('width') or 999)<100 or int(a.get('height') or 999)<100:return
      except ValueError:pass
-    if tag=='img' and re.search(r'\.(?:jpe?g|png|webp)(?:[?#]|$)',self.anchor,re.I):src=self.anchor
+    if linked:src=self.anchor
     if src:self.images.append((src,alt))
   def handle_endtag(self,tag):
    if tag=='title':self.in_title=False
@@ -313,15 +319,18 @@ def page_images(url):
    if self.in_title:self.title+=data
    if self.caption:self.caption_text.append(data)
  parser=Parser(); parser.feed(get(url).decode('utf-8',errors='replace'))
- visited=set()
+ images={}
  for src,alt in parser.images:
   if not src:continue
   src=p.urljoin(url,src)
-  if p.urlsplit(src).scheme not in ('http','https') or src in visited:continue
-  visited.add(src)
+  if p.urlsplit(src).scheme not in ('http','https'):continue
   if re.search(r'(?:^|[/_.-])(?:logo|avatar|icon|sprite|banner|placeholder|favicon)(?:[/_.-]|$)',p.urlsplit(src).path,re.I):continue
+  # A duplicate og:image must not discard the actual image caption.
+  alt=alt.strip()
+  if src not in images or (alt and len(alt)>len(images[src])):images[src]=alt
+ for src,alt in images.items():
   # Page title is context, not a verified image caption.
-  yield src,url,'Unknown — проверить права',alt.strip() if alt.strip() else 'Без подписи (страница: '+parser.title.strip()+')'
+  yield src,url,'Unknown — проверить права',alt or 'Без подписи (страница: '+parser.title.strip()+')'
 def import_page(url,limit,w,h,notify=True):
  try:
   for src,link,lic,title in page_images(url):
@@ -349,7 +358,7 @@ def import_pages(urls,limit,w,h):
 
 # Rank metadata matches; a score is not a verified identity or date.
 def rank_result(row):
- return (not str(row[4]).startswith('Без подписи'), relevance(archive_query(row[5],1980,2009)[0] or row[5],row[4]), min(row[0].width*row[0].height,2000000))
+ return (has_caption(row[4]), relevance(archive_query(row[5],1980,2009)[0] or row[5],row[4]), min(row[0].width*row[0].height,2000000))
 
 CURATED_PAGES={'Тяп-ляп':('https://kam.business-gazeta.ru/article/617738','https://realnoevremya.ru/articles/175070-fotomarafon-100-letie-tassr-osnovateli-gruppirovki-tyap-lyap-1970-e-gody')}
 def curated_pages(s):
@@ -359,7 +368,7 @@ def curated_pages(s):
   if cancelled():return
   try:
    for row in page_images(link):
-    if not row[3].startswith('Без подписи') and any(relevance(hint,row[3])>=70 for hint in (group[0],)+GROUP_RESEARCH.get(group[0],())[1:]):yield row
+    if has_caption(row[3]) and any(relevance(hint,row[3])>=70 for hint in (group[0],)+GROUP_RESEARCH.get(group[0],())[1:]):yield row
   except InterruptedError:raise
   except Exception as ex:Q.put(('log',f'Тематический источник: {ex}'))
 
@@ -382,6 +391,7 @@ def index_link(link):
    except (ValueError,UnicodeError):return ''
  return link if p.urlsplit(link).scheme in ('http','https') else ''
 
+bing_blocked=threading.Event()
 def bing_html_items(q,domain):
  from html.parser import HTMLParser
  import xml.etree.ElementTree as ET
@@ -398,7 +408,8 @@ def bing_html_items(q,domain):
     self.rows.append(self.link);self.link=None
    if tag=='h2':self.heading=False
  html=get('https://www.bing.com/search?'+p.urlencode({'q':q,'setlang':'ru','cc':'ru'})).decode('utf-8',errors='replace')
- if re.search(r'<title>[^<]*(?:captcha|challenge|verify you are human)',html,re.I):return []
+ if re.search(r'<title>[^<]*(?:captcha|challenge|verify you are human)',html,re.I):
+  bing_blocked.set();Q.put(('log','Bing: требуется проверка; автоматический поиск остановлен'));return []
  parser=Results();parser.feed(html)
  items=[]
  for href,title in parser.rows:
@@ -462,6 +473,7 @@ def public_pages(s,domains):
    if q in index_attempts:continue
    index_attempts.add(q)
   try:
+   if bing_blocked.is_set():raise RateLimit('Bing: автоматический поиск приостановлен')
    root=cache_read(page_search_cache,q)
    if root is None:
     root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss','setlang':'ru','cc':'ru'})))
@@ -470,19 +482,23 @@ def public_pages(s,domains):
   except Exception as ex:
    Q.put(('log',f'Индекс {domain}: {ex}'));root=ET.Element('rss')
   items=root.findall('.//item')
-  if not any((p.urlsplit(index_link(item.findtext('link',''))).hostname or '')==domain or (p.urlsplit(index_link(item.findtext('link',''))).hostname or '').endswith('.'+domain) for item in items):
+  allowed=('vk.com','vk.ru') if domain in ('vk.com','vk.ru') else (domain,)
+  def relevant_item(item):
+   host=p.urlsplit(index_link(item.findtext('link',''))).hostname or ''
+   context=unescape(item.findtext('title','')+' '+item.findtext('description',''))
+   return any(host==d or host.endswith('.'+d) for d in allowed) and relevance(s,context)>=35
+  if not any(relevant_item(item) for item in items):
    try:
-    items=items+bing_html_items(q,domain)
+    if not bing_blocked.is_set():items=items+bing_html_items(q,domain)
    except InterruptedError:raise
    except Exception as ex:Q.put(('log',f'HTML индекс {domain}: {ex}'))
   wrong=0; unrelated=0; opened=0; images=0
-  if not any((p.urlsplit(index_link(item.findtext('link',''))).hostname or '')==domain or (p.urlsplit(index_link(item.findtext('link',''))).hostname or '').endswith('.'+domain) for item in items):
+  if not any(relevant_item(item) for item in items):
    items=items+duck_html_items(q,domain)
   for item in items[:30]:
    if cancelled():return
    link=index_link(item.findtext('link',''))
    host=p.urlsplit(link).hostname or ''
-   allowed=('vk.com','vk.ru') if domain in ('vk.com','vk.ru') else (domain,)
    if not any(host==d or host.endswith('.'+d) for d in allowed):
     if wrong<2:Q.put(('log',f'Индекс {domain}: отклонён домен {host or "не определён"}'))
     wrong+=1;continue
@@ -638,7 +654,7 @@ def pastvu_api(method,params):
 def pastvu_row(a,city=''):
  cid=a.get('cid'); file=a.get('file',''); title=a.get('title','')
  if not isinstance(cid,int) or cid<=0 or not re.fullmatch(r'[a-zA-Z0-9/_-]+\.(?:jpg|jpeg|png|webp)',file,re.I) or not title or a.get('type',1)!=1:return
- dates=a.get('y') or str(a.get('year',''))
+ dates=str(a.get('y') or a.get('year') or '')
  if a.get('year2') and a['year2']!=a.get('year') and not a.get('y'):dates+='–'+str(a['year2'])
  caption=', '.join(x for x in (title,city,dates) if x)
  return ('https://img.pastvu.com/a/'+file,'https://pastvu.com/p/'+str(cid),'Unknown — проверить права и атрибуцию в PastVu',caption)

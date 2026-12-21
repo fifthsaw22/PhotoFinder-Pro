@@ -262,7 +262,7 @@ def page_images(url):
    if tag=='title':self.in_title=True
    if tag=='meta' and a.get('property','') in ('og:image','og:image:url'):
     self.images.append((a.get('content',''),''))
-   if tag=='img':self.images.append((a.get('data-src') or a.get('src',''),a.get('alt','')))
+   if tag=='img':self.images.append((a.get('data-original') or a.get('data-lazy-src') or a.get('data-src') or a.get('src',''),a.get('alt','')))
   def handle_endtag(self,tag):
    if tag=='title':self.in_title=False
   def handle_data(self,data):
@@ -307,38 +307,56 @@ def rank_result(row):
  return (not str(row[4]).startswith('Без подписи'), relevance(archive_query(row[5],1980,2009)[0] or row[5],row[4]), min(row[0].width*row[0].height,2000000))
 
 def news(s):
- from html.parser import HTMLParser
- import xml.etree.ElementTree as ET
- q=contextual(s)+' (site:kommersant.ru OR site:aif.ru OR site:lenta.ru OR site:ria.ru)'
- root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss'})))
- for item in root.findall('.//item')[:12]:
-  link=item.findtext('link','')
-  title=item.findtext('title','')
-  if relevance(s,title)<35:continue
-  if p.urlsplit(link).hostname not in ('kommersant.ru','www.kommersant.ru','aif.ru','www.aif.ru','lenta.ru','ria.ru','www.ria.ru'):continue
-  try:
-   for src,page,lic,caption in page_images(link):
-    yield src,page,lic,caption
-  except (RateLimit,InterruptedError):raise
-  except Exception as ex:Q.put(('log',str(ex)))
+ yield from public_pages(s,('kommersant.ru','aif.ru','lenta.ru','ria.ru'))
+
+def index_link(link):
+ import base64
+ from html import unescape
+ link=unescape(link.strip())
+ parts=p.urlsplit(link)
+ if parts.hostname in ('www.bing.com','bing.com') and parts.path.startswith('/ck/'):
+  value=p.parse_qs(parts.query).get('u',[''])[0]
+  if value.startswith('a1'):
+   try:
+    value=value[2:]
+    link=base64.urlsafe_b64decode(value+'='*(-len(value)%4)).decode('utf-8')
+   except (ValueError,UnicodeError):return ''
+ return link if p.urlsplit(link).scheme in ('http','https') else ''
 
 def public_pages(s,domains):
  import xml.etree.ElementTree as ET
- q=contextual(s)+' ('+' OR '.join('site:'+d for d in domains)+')'
- cached=cache_read(page_search_cache,q)
- if cached is not None:root=cached
- else:
-  root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss'})))
-  cache_write(page_search_cache,q,root,128)
- Q.put(('log',f'Индекс {", ".join(domains)}: {len(root.findall(".//item"))} записей RSS'))
- for item in root.findall('.//item')[:15]:
-  link=item.findtext('link',''); host=p.urlsplit(link).hostname or ''
-  if not any(host==d or host.endswith('.'+d) for d in domains):continue
-  if relevance(s,item.findtext('title','')+' '+item.findtext('description',''))<35:continue
+ from html import unescape
+ visited=set()
+ for domain in domains:
+  if cancelled():return
+  q=contextual(s)+' site:'+domain
   try:
-   yield from page_images(link)
+   root=cache_read(page_search_cache,q)
+   if root is None:
+    root=ET.fromstring(get('https://www.bing.com/search?'+p.urlencode({'q':q,'format':'rss','setlang':'ru','cc':'ru'})))
+    cache_write(page_search_cache,q,root,128)
   except (RateLimit,InterruptedError):raise
-  except Exception as ex:Q.put(('log',str(ex)))
+  except Exception as ex:
+   Q.put(('log',f'Индекс {domain}: {ex}'));continue
+  items=root.findall('.//item')
+  wrong=0; unrelated=0; opened=0; images=0
+  for item in items[:10]:
+   if cancelled():return
+   link=index_link(item.findtext('link',''))
+   host=p.urlsplit(link).hostname or ''
+   if not (host==domain or host.endswith('.'+domain)):
+    wrong+=1;continue
+   if link in visited:continue
+   context=unescape(item.findtext('title','')+' '+item.findtext('description',''))
+   if relevance(s,context)<35:
+    unrelated+=1;continue
+   visited.add(link);opened+=1
+   try:
+    for row in page_images(link):
+     images+=1;yield row
+   except InterruptedError:raise
+   except Exception as ex:Q.put(('log',f'Страница {host}: {ex}'))
+  Q.put(('log',f'Индекс {domain}: записей {len(items)}, чужой домен {wrong}, нерелевантные {unrelated}, открыто {opened}, изображений {images}'))
 def vk(s):
  yield from public_pages(s,('vk.com','vk.ru'))
 

@@ -70,7 +70,7 @@ class Window(QMainWindow):
    settings_layout.addWidget(QLabel(name)); s=QSpinBox(); s.setRange(1,maximum); s.setValue(value); settings_layout.addWidget(s); self.fields.append(s)
   self.strict=QCheckBox('Строгий поиск по подписи'); settings_layout.addWidget(self.strict)
   self.years=[]
-  for label,value in [('Год от',1980),('Год до',2009)]:
+  for label,value in [('Год от',1970),('Год до',2009)]:
    settings_layout.addWidget(QLabel(label)); spin=QSpinBox(); spin.setRange(1900,2026); spin.setValue(value); settings_layout.addWidget(spin); self.years.append(spin)
   self.remote_status=QLabel('● Удалённый доступ выключен'); self.remote_status.setWordWrap(True); 
   self.remote_btn=QPushButton('Включить удалённый доступ'); self.remote_btn.clicked.connect(self.toggle_remote); settings_box.addWidget(self.remote_btn)

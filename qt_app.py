@@ -138,7 +138,7 @@ class Window(QMainWindow):
    act=QAction(name,self); act.setShortcut(QKeySequence(key)); act.triggered.connect(lambda checked=False,m=method:self.edit(m)); menu.addAction(act)
   history_action=QAction('История запросов',self); history_action.triggered.connect(self.history); view.addAction(history_action)
   projects=self.menuBar().addMenu('Проект')
-  for label,fn in [('Сохранить проект',self.save_project),('Открыть проект',self.open_project),('Экспорт для VideoAssembler',lambda:self.save(True)),('Отчёт по темам',self.coverage_report)]:
+  for label,fn in [('Сохранить проект',self.save_project),('Открыть проект',self.open_project),('Экспорт для VideoAssembler',lambda:self.save(True)),('Отчёт по темам',self.coverage_report),('Диагностика поиска',self.search_diagnostics)]:
    act=QAction(label,self); act.triggered.connect(fn); projects.addAction(act)
   remote_menu=self.menuBar().addMenu('Удалённое управление')
   remote_action=QAction('Подключить GitHub Remote',self); remote_action.triggered.connect(self.enable_remote); remote_menu.addAction(remote_action)
@@ -620,6 +620,18 @@ class Window(QMainWindow):
   for key,delta in [(Qt.Key.Key_Left,-1),(Qt.Key.Key_Right,1)]:
    shortcut=QShortcut(QKeySequence(key),dialog); shortcut.activated.connect(lambda d=delta:show_photo(d))
   show_photo(); dialog.exec()
+ def search_diagnostics(self):
+  import re
+  raw=self.log.toPlainText()
+  lines=['Диагностика последнего поиска','']
+  for pattern,label in [(r'HTTP Error 403|Forbidden','Отказ в доступе (403)'),(r'429|Too Many Requests','Ограничение частоты запросов'),(r'captcha|проверка в браузере|требуется проверка','Проверка браузера'),(r'timed out|timeout|тайм-аут','Тайм-аут сети'),(r'getaddrinfo|Resolving|Name or service not known','Ошибка DNS')]:
+   count=len(re.findall(pattern,raw,re.I))
+   if count:lines.append(f'{label}: {count} совпадений в журнале')
+  lines.extend(['','VPN может влиять на доступность сайтов; журнал сам по себе не доказывает причину.','','Полный журнал:',raw or 'Поиск ещё не запускался.'])
+  dialog=QDialog(self);dialog.setWindowTitle('Диагностика поиска');dialog.resize(780,540)
+  layout=QVBoxLayout(dialog);report=QPlainTextEdit();report.setReadOnly(True);report.setPlainText('\n'.join(lines));layout.addWidget(report)
+  copy=QPushButton('Копировать диагностику');copy.clicked.connect(lambda:QApplication.clipboard().setText(report.toPlainText()));layout.addWidget(copy)
+  dialog.exec()
  def coverage_text(self,rows):
   queries=list(dict.fromkeys(getattr(self,'last_queries',[])+[r[5] for r in rows]))
   lines=['PhotoFinder Pro — отчёт по темам','Подпись источника не гарантирует достоверность или право использования.','']
